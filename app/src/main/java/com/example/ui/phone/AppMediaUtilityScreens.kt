@@ -1,5 +1,9 @@
 package com.example.ui.phone
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,21 +20,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -38,17 +52,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,11 +76,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.device.formatBytesFr
+import com.example.device.openVirtualFileExternally
+import com.example.device.shareVirtualFileExternally
 
 @Composable
 fun MusicAppScreen(
@@ -260,18 +283,57 @@ fun FilesAppScreen(
     onCleanCache: () -> Unit,
     onDeleteFile: (String) -> Unit,
     onAddFile: (String, String, String) -> Unit = { _, _, _ -> },
+    onImportPhysicalUris: (List<android.net.Uri>) -> Unit = {},
+    onExportFile: (String, android.net.Uri) -> Unit = { _, _ -> },
+    onDismissStatus: () -> Unit = {},
+    onOpenCamera: () -> Unit = {},
+    onOpenRecorder: () -> Unit = {},
     onOpenCloudExtensions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf("Tout") }
     var showAddDialog by remember { mutableStateOf(false) }
     var fileNameDraft by remember { mutableStateOf("") }
     var fileCategoryDraft by remember { mutableStateOf("Documents") }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportPhysicalUris(uris)
+        }
+    }
+
+    val pickMediaLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportPhysicalUris(uris)
+        }
+    }
+
+    var pendingExportRecord by remember { mutableStateOf<FileEntry?>(null) }
+    val exportDocumentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { destUri ->
+        val record = pendingExportRecord
+        pendingExportRecord = null
+        val path = record?.localPath
+        if (destUri != null && path != null) {
+            onExportFile(path, destUri)
+        }
+    }
+
     val categories = listOf("Tout", "Documents", "Images", "Audio", "Installations")
     val visibleFiles = uiState.files.filter { selectedCategory == "Tout" || it.category == selectedCategory }
-    val usedGb = uiState.storageSystemGb + uiState.storageAppsGb +
-        uiState.storageMediaGb + uiState.storageDocsGb + (uiState.storageCacheMb / 1024f)
-    val usedRatio = (usedGb / uiState.storageTotalGb).coerceIn(0.05f, 1f)
+
+    val stats = uiState.virtualStorageStats
+    val activatedCloudGb = SamplePhoneData.reliableCloudProviders
+        .filter { it.id in uiState.activeCloudProviderIds }
+        .sumOf { it.freeGb }
+    val quotaBytes = stats.virtualQuotaBytes.coerceAtLeast(1L)
+    val virtualRatio = (stats.totalUsedBytes.toFloat() / quotaBytes.toFloat()).coerceIn(0.03f, 1f)
 
     Box(
         modifier = modifier
@@ -286,26 +348,106 @@ fun FilesAppScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column {
-                            Text("Fichiers", style = MaterialTheme.typography.headlineSmall)
-                            if (uiState.cloudSyncActive) {
-                                Text(
-                                    text = "Synchronisé Cloud OMISSI",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF10B981),
-                                )
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Fichiers & Téléphone", style = MaterialTheme.typography.headlineSmall)
+                            Text(
+                                text = if (uiState.cloudSyncActive) {
+                                    "Stockage Virtuel OMISSI • Synchronisé Cloud"
+                                } else {
+                                    "Stockage Virtuel OMISSI • Hors ligne"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF10B981),
+                            )
                         }
                         TextButton(onClick = onCleanCache) {
                             Text("Vider cache (${uiState.storageCacheMb} Mo)")
                         }
                     }
-                    LinearProgressIndicator(progress = { usedRatio }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
-                    Text(
-                        text = "${String.format(java.util.Locale.FRANCE, "%.1f", usedGb)} Go utilisés sur ${uiState.storageTotalGb.toInt()} Go",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+                    LinearProgressIndicator(
+                        progress = { virtualRatio },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Espace virtuel : ${formatBytesFr(stats.totalUsedBytes)} / 2 Go (${stats.totalFilesCount} fichiers réels)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (activatedCloudGb > 0) {
+                            Text(
+                                text = "+$activatedCloudGb Go Cloud",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF38BDF8),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("files_import_physical_button"),
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Importer fichier", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                pickMediaLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("files_import_photos_button"),
+                        ) {
+                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Photos tél.", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            if (uiState.virtualStatusMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0x1F10B981),
+                    border = BorderStroke(1.dp, Color(0x5510B981)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                        Text(
+                            text = uiState.virtualStatusMessage,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onDismissStatus) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Fermer", modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
             }
 
@@ -318,6 +460,22 @@ fun FilesAppScreen(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = cat },
                         label = { Text(cat) },
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenCamera,
+                        leadingIcon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Photo") },
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenRecorder,
+                        leadingIcon = { Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Micro") },
                     )
                 }
             }
@@ -370,26 +528,102 @@ fun FilesAppScreen(
                 }
 
                 items(visibleFiles, key = { it.id }) { file ->
+                    val localPath = file.localPath
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (file.category == "Images") Icons.Rounded.Folder else Icons.Rounded.Description,
-                                contentDescription = null,
-                                tint = Color(0xFF14B8A6),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(file.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${file.category} • ${file.sizeLabel} • ${file.dateLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                alpha = if (localPath != null) 0.72f else 0.48f,
+                            ),
+                        ),
+                        border = if (localPath != null) BorderStroke(1.dp, Color(0x4414B8A6)) else null,
+                        modifier = Modifier.clickable(enabled = localPath != null) {
+                            if (localPath != null) {
+                                openVirtualFileExternally(context, localPath, file.mimeType)
                             }
-                            IconButton(onClick = { onDeleteFile(file.id) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer ${file.name}")
+                        },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = when (file.category) {
+                                        "Images" -> Icons.Rounded.Image
+                                        "Audio" -> Icons.Rounded.AudioFile
+                                        "Installations" -> Icons.Rounded.Folder
+                                        else -> Icons.Rounded.Description
+                                    },
+                                    contentDescription = null,
+                                    tint = if (localPath != null) Color(0xFF10B981) else Color(0xFF14B8A6),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = file.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${file.category} • ${file.sizeLabel} • ${file.dateLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (localPath != null) Color(0x2610B981) else Color(0x1F38BDF8),
+                                ) {
+                                    Text(
+                                        text = if (localPath != null) "Sur l'appareil" else "Cloud",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = if (localPath != null) Color(0xFF34D399) else Color(0xFF7DD3FC),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (localPath != null) {
+                                    IconButton(
+                                        onClick = { openVirtualFileExternally(context, localPath, file.mimeType) },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.FileOpen, contentDescription = "Ouvrir ${file.name}")
+                                    }
+                                    IconButton(
+                                        onClick = { shareVirtualFileExternally(context, localPath, file.name, file.mimeType) },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = "Partager ${file.name}")
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            pendingExportRecord = file
+                                            exportDocumentLauncher.launch(file.name)
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = "Exporter ${file.name}")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onDeleteFile(file.id) },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer ${file.name}")
+                                }
                             }
                         }
                     }
@@ -403,20 +637,31 @@ fun FilesAppScreen(
                 .align(Alignment.BottomEnd)
                 .padding(20.dp),
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = "Ajouter un fichier")
+            Icon(Icons.Rounded.Add, contentDescription = "Ajouter une note ou référence fichier")
         }
     }
 
     if (showAddDialog) {
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("Nouveau fichier cloud") },
+            title = { Text("Ajouter ou importer") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            showAddDialog = false
+                            openDocumentLauncher.launch(arrayOf("*/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("Choisir un vrai fichier du téléphone")
+                    }
                     OutlinedTextField(
                         value = fileNameDraft,
                         onValueChange = { fileNameDraft = it },
-                        label = { Text("Nom du fichier") },
+                        label = { Text("Ou créer une entrée cloud") },
                         singleLine = true,
                     )
                     OutlinedTextField(

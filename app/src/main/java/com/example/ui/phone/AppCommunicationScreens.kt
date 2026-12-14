@@ -1,5 +1,8 @@
 package com.example.ui.phone
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,12 +33,16 @@ import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,11 +72,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.device.shareVirtualFileExternally
+import java.io.File
 import kotlinx.coroutines.delay
 
 @Composable
@@ -585,7 +597,7 @@ private fun ActiveCallOverlay(
                     ),
                     modifier = Modifier.size(60.dp),
                 ) {
-                    Icon(Icons.Rounded.VolumeUp, contentDescription = "Haut-parleur")
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Haut-parleur")
                 }
             }
 
@@ -607,9 +619,32 @@ fun GalleryAppScreen(
     uiState: PhoneUiState,
     onOpenPhoto: (String) -> Unit,
     onClosePhoto: () -> Unit,
+    onImportPhotos: (List<android.net.Uri>) -> Unit = {},
+    onDeletePhoto: (String) -> Unit = {},
+    onExportPhoto: (String, android.net.Uri) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val selectedPhoto = uiState.galleryPhotos.find { it.id == uiState.selectedPhotoId }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportPhotos(uris)
+        }
+    }
+
+    var pendingExportPath by remember { mutableStateOf<String?>(null) }
+    val exportPhotoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/jpeg"),
+    ) { destUri ->
+        val src = pendingExportPath
+        pendingExportPath = null
+        if (destUri != null && src != null) {
+            onExportPhoto(src, destUri)
+        }
+    }
 
     if (selectedPhoto == null) {
         Column(
@@ -621,7 +656,7 @@ fun GalleryAppScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -634,13 +669,30 @@ fun GalleryAppScreen(
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.secondary,
                         )
-                        Text("Galerie", style = MaterialTheme.typography.headlineSmall)
+                        Column {
+                            Text("Galerie", style = MaterialTheme.typography.headlineSmall)
+                            Text(
+                                text = "${uiState.galleryPhotos.size} photos • Téléphone & OMISSI",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    Text(
-                        text = "${uiState.galleryPhotos.size} photos",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("gallery_import_button"),
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Importer")
+                    }
                 }
             }
 
@@ -712,13 +764,42 @@ fun GalleryAppScreen(
                         tint = Color.White,
                     )
                 }
-                Column {
-                    Text(selectedPhoto.title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(selectedPhoto.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         "${selectedPhoto.location} • ${selectedPhoto.dateLabel}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.7f),
                     )
+                }
+                val localPath = selectedPhoto.localPath
+                if (localPath != null) {
+                    IconButton(
+                        onClick = {
+                            shareVirtualFileExternally(context, localPath, selectedPhoto.title, "image/jpeg")
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Partager", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            pendingExportPath = localPath
+                            exportPhotoLauncher.launch("${selectedPhoto.title}.jpg")
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Exporter vers téléphone", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            onClosePhoto()
+                            onDeletePhoto(selectedPhoto.id)
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer", tint = Color(0xFFFCA5A5))
+                    }
                 }
             }
 
@@ -748,7 +829,7 @@ fun GalleryAppScreen(
                         color = Color.White.copy(alpha = 0.8f),
                     )
                     Text(
-                        text = "HDR • Sauvegardé",
+                        text = if (selectedPhoto.localPath != null) "Fichier réel • Stockage OMISSI" else "HDR • Sauvegardé",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF6EE7B7),
                     )
@@ -759,10 +840,19 @@ fun GalleryAppScreen(
 }
 
 @Composable
-private fun ScenicPhotoArtwork(
+internal fun ScenicPhotoArtwork(
     photo: GalleryPhoto,
     modifier: Modifier = Modifier,
 ) {
+    if (photo.localPath != null) {
+        AsyncImage(
+            model = File(photo.localPath),
+            contentDescription = photo.title,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+        return
+    }
     if (photo.drawableRes != null) {
         AsyncDrawableImage(
             resId = photo.drawableRes,
@@ -770,7 +860,7 @@ private fun ScenicPhotoArtwork(
             maxDimensionPx = 800,
             placeholderColors = listOf(photo.gradientStart, photo.gradientEnd),
             modifier = modifier,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            contentScale = ContentScale.Crop,
         )
         return
     }
@@ -807,153 +897,6 @@ private fun ScenicPhotoArtwork(
             close()
         }
         drawPath(hill2, color = Color.Black.copy(alpha = 0.44f))
-    }
-}
-
-@Composable
-fun CameraAppScreen(
-    latestPhoto: GalleryPhoto?,
-    onCapture: (String) -> Unit,
-    onOpenGallery: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var activeMode by remember { mutableStateOf("Photo") }
-    var showGrid by remember { mutableStateOf(true) }
-    var flashPulse by remember { mutableStateOf(false) }
-
-    LaunchedEffect(flashPulse) {
-        if (flashPulse) {
-            delay(140L)
-            flashPulse = false
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("HDR Auto", style = MaterialTheme.typography.labelLarge, color = Color(0xFFFBBF24))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (showGrid) Color(0x33F59E0B) else Color.White.copy(alpha = 0.1f),
-                modifier = Modifier.clickable { showGrid = !showGrid },
-            ) {
-                Text(
-                    text = if (showGrid) "Grille : ON" else "Grille : OFF",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(listOf(Color(0xFF1E1B4B), Color(0xFF0F172A), Color(0xFF7C2D12))),
-                ),
-        ) {
-            if (showGrid) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val c = Color.White.copy(alpha = 0.2f)
-                    drawLine(c, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), 1.5f)
-                    drawLine(c, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), 1.5f)
-                    drawLine(c, Offset(0f, size.height / 3f), Offset(size.width, size.height / 3f), 1.5f)
-                    drawLine(c, Offset(0f, size.height * 2f / 3f), Offset(size.width, size.height * 2f / 3f), 1.5f)
-                }
-            }
-
-            Text(
-                text = "Viseur $activeMode • 50 MP",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.78f),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 14.dp),
-            )
-
-            if (flashPulse) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.White.copy(alpha = 0.7f)),
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf("Portrait", "Photo", "Nuit").forEach { mode ->
-                val selected = mode == activeMode
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (selected) Color(0x33F59E0B) else Color.Transparent,
-                    modifier = Modifier
-                        .padding(horizontal = 6.dp)
-                        .clickable { activeMode = mode },
-                ) {
-                    Text(
-                        text = mode,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenGallery),
-            ) {
-                if (latestPhoto != null) {
-                    ScenicPhotoArtwork(photo = latestPhoto, modifier = Modifier.fillMaxSize())
-                }
-            }
-
-            Surface(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        flashPulse = true
-                        onCapture(activeMode)
-                    },
-                shape = CircleShape,
-                color = Color.White,
-                border = androidx.compose.foundation.BorderStroke(4.dp, Color(0xFFFBBF24)),
-            ) {}
-
-            Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                Text("1×", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            }
-        }
     }
 }
 

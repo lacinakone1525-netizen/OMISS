@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
@@ -116,6 +117,7 @@ fun LauncherHomeScreen(
     onPrivateSpaceBackspace: () -> Unit,
     onPrivateSpaceClear: () -> Unit,
     onLockPrivateSpace: () -> Unit,
+    onPrivateSpaceBiometricUnlock: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val unreadMessages = uiState.messageThreads.sumOf { it.unreadCount }
@@ -478,11 +480,13 @@ fun LauncherHomeScreen(
                                         enteredLength = uiState.privateSpaceEnteredPin.length,
                                         isPinConfigured = uiState.isPinConfigured,
                                         setupPinConfirming = uiState.setupPinConfirming,
+                                        isBiometricReady = uiState.physicalTelemetry.isBiometricReady,
                                         errorMessage = uiState.privateSpaceError,
                                         shakeTick = uiState.privateSpaceShakeTick,
                                         onDigitPress = onPrivateSpaceDigit,
                                         onBackspace = onPrivateSpaceBackspace,
                                         onClear = onPrivateSpaceClear,
+                                        onBiometricUnlock = onPrivateSpaceBiometricUnlock,
                                     )
                                 } else {
                                     Surface(
@@ -715,12 +719,15 @@ private fun PrivateSpaceLockCard(
     enteredLength: Int,
     isPinConfigured: Boolean,
     setupPinConfirming: Boolean,
+    isBiometricReady: Boolean,
     errorMessage: String?,
     shakeTick: Int,
     onDigitPress: (String) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
+    onBiometricUnlock: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val shakeOffset = remember { Animatable(0f) }
 
     LaunchedEffect(shakeTick) {
@@ -878,6 +885,30 @@ private fun PrivateSpaceLockCard(
                             }
                         }
                     }
+                }
+            }
+
+            if (isBiometricReady && isPinConfigured) {
+                TextButton(
+                    onClick = {
+                        com.example.device.authenticateWithDeviceBiometrics(
+                            context = context,
+                            title = "Espace Privé OMISSI",
+                            subtitle = "Déverrouiller avec votre empreinte",
+                            onSuccess = onBiometricUnlock,
+                            onFailure = {},
+                        )
+                    },
+                    modifier = Modifier.testTag("private_space_biometric_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fingerprint,
+                        contentDescription = null,
+                        tint = Color(0xFF34D399),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text("Déverrouiller par empreinte", color = Color(0xFFA7F3D0))
                 }
             }
         }

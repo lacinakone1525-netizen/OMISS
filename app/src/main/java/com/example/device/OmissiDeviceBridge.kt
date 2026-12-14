@@ -1,0 +1,721 @@
+package com.example.device
+
+import android.app.ActivityManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Environment
+import android.os.StatFs
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.webkit.MimeTypeMap
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class PhysicalDeviceTelemetry(
+    val ramTotalGb: Float = 8.0f,
+    val ramUsedMb: Int = 3400,
+    val ramAvailableMb: Int = 4792,
+    val physicalStorageTotalGb: Float = 128.0f,
+    val physicalStorageUsedGb: Float = 42.0f,
+    val physicalStorageFreeGb: Float = 86.0f,
+    val appCacheBytes: Long = 0L,
+    val appCacheMb: Int = 0,
+    val batteryLevel: Int = 87,
+    val isCharging: Boolean = false,
+    val hasWifi: Boolean = true,
+    val hasCellular: Boolean = false,
+    val networkLabel: String = "Wi-Fi actif",
+    val signalBars: Int = 4,
+    val hasCamera: Boolean = true,
+    val hasMicrophone: Boolean = true,
+    val hasFlashlight: Boolean = true,
+    val isBiometricReady: Boolean = false,
+    val isLiveHardware: Boolean = false,
+)
+
+data class VirtualFileRecord(
+    val id: String,
+    val name: String,
+    val category: String,
+    val sizeBytes: Long,
+    val sizeLabel: String,
+    val dateLabel: String,
+    val localPath: String,
+    val mimeType: String,
+    val durationSec: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+data class VirtualStorageStats(
+    val totalFilesCount: Int = 0,
+    val totalUsedBytes: Long = 0L,
+    val photosBytes: Long = 0L,
+    val audioBytes: Long = 0L,
+    val docsBytes: Long = 0L,
+    val otherBytes: Long = 0L,
+    val virtualQuotaBytes: Long = DEFAULT_VIRTUAL_QUOTA_BYTES,
+) {
+    companion object {
+        const val DEFAULT_VIRTUAL_QUOTA_BYTES = 2L * 1024L * 1024L * 1024L // 2 Go local virtual vault
+    }
+}
+
+interface DeviceHardwareBridge {
+    fun readPhysicalTelemetry(): PhysicalDeviceTelemetry
+    fun setTorchEnabled(enabled: Boolean): Boolean
+    fun clearAppCache(): Long
+    fun loadVirtualFiles(): List<VirtualFileRecord>
+    fun computeVirtualStorageStats(files: List<VirtualFileRecord>): VirtualStorageStats
+    fun importFromUri(uri: Uri): Result<VirtualFileRecord>
+    fun createPhotoOutputFile(): File
+    fun registerCapturedPhoto(file: File, modeLabel: String): VirtualFileRecord
+    fun createAudioOutputFile(prefix: String = "vocal"): File
+    fun registerAudioRecording(file: File, title: String, durationSec: Int): VirtualFileRecord
+    fun deleteVirtualFile(localPath: String): Boolean
+    fun exportVirtualFile(localPath: String, destUri: Uri): Result<Unit>
+}
+
+class AndroidDeviceHardwareBridge(
+    private val context: Context,
+) : DeviceHardwareBridge {
+
+    private val appContext = context.applicationContext
+    private val virtualRoot = File(appContext.filesDir, "omissi_virtual").apply { mkdirs() }
+    private val indexFile = File(virtualRoot, "omissi_virtual_index.json")
+    private val dateFormatter = SimpleDateFormat("dd MMM • HH:mm", Locale.FRANCE)
+
+    override fun readPhysicalTelemetry(): PhysicalDeviceTelemetry {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        val hasRam = runCatching { am?.getMemoryInfo(memInfo); memInfo.totalMem > 0L }.getOrDefault(false)
+        val ramTotalGb = if (hasRam) (memInfo.totalMem / (1024f * 1024f * 1024f)).coerceAtLeast(1f) else 8.0f
+        val ramAvailMb = if (hasRam) (memInfo.availMem / (1024L * 1024L)).toInt().coerceAtLeast(128) else 4200
+        val ramUsedMb = if (hasRam) {
+            ((memInfo.totalMem - memInfo.availMem) / (1024L * 1024L)).toInt().coerceAtLeast(256)
+        } else 3600
+
+        val stat = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
+        val totalBytes = stat?.totalBytes?.takeIf { it > 0L } ?: (128L * 1024 * 1024 * 1024)
+        val availBytes = stat?.availableBytes?.coerceIn(0L, totalBytes) ?: (72L * 1024 * 1024 * 1024)
+        val usedBytes = (totalBytes - availBytes).coerceAtLeast(0L)
+        val gbDivisor = 1024f * 1024f * 1024f
+
+        val cacheBytes = dirSize(appContext.cacheDir) + dirSize(appContext.codeCacheDir)
+        val cacheMb = (cacheBytes / (1024L * 1024L)).toInt()
+
+        val batterySticky = runCatching {
+            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val batteryPctFromIntent = batterySticky?.let { intent ->
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else null
+        }
+        val batteryLevel = batteryPctFromIntent
+            ?: bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+            ?: 87
+        val status = batterySticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL ||
+            (bm?.isCharging == true)
+
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val caps = if (activeNetwork != null) cm.getNetworkCapabilities(activeNetwork) else null
+        val hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val hasCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val hasNet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val networkLabel = when {
+            hasWifi -> "Wi-Fi connecté"
+            hasCellular -> "Réseau mobile 5G/4G"
+            hasNet -> "Réseau actif"
+            else -> "Hors ligne"
+        }
+
+        val pm = appContext.packageManager
+        val hasCamera = pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        val hasMic = pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+        val hasFlash = pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) || findTorchCameraId() != null
+        val bioReady = isDeviceBiometricReady(appContext)
+
+        return PhysicalDeviceTelemetry(
+            ramTotalGb = ramTotalGb,
+            ramUsedMb = ramUsedMb,
+            ramAvailableMb = ramAvailMb,
+            physicalStorageTotalGb = totalBytes / gbDivisor,
+            physicalStorageUsedGb = usedBytes / gbDivisor,
+            physicalStorageFreeGb = availBytes / gbDivisor,
+            appCacheBytes = cacheBytes,
+            appCacheMb = cacheMb,
+            batteryLevel = batteryLevel,
+            isCharging = isCharging,
+            hasWifi = hasWifi,
+            hasCellular = hasCellular,
+            networkLabel = networkLabel,
+            signalBars = if (hasWifi || hasCellular || hasNet) 4 else 1,
+            hasCamera = hasCamera,
+            hasMicrophone = hasMic,
+            hasFlashlight = hasFlash,
+            isBiometricReady = bioReady,
+            isLiveHardware = true,
+        )
+    }
+
+    override fun setTorchEnabled(enabled: Boolean): Boolean {
+        val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return false
+        val torchCameraId = findTorchCameraId(cm) ?: return false
+        return runCatching {
+            cm.setTorchMode(torchCameraId, enabled)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun findTorchCameraId(
+        cm: CameraManager? = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager,
+    ): String? {
+        if (cm == null) return null
+        return runCatching {
+            cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val isBack = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                hasFlash && isBack
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        }.getOrNull()
+    }
+
+    override fun clearAppCache(): Long {
+        val before = dirSize(appContext.cacheDir) + dirSize(appContext.codeCacheDir)
+        deleteChildren(appContext.cacheDir)
+        deleteChildren(appContext.codeCacheDir)
+        val after = dirSize(appContext.cacheDir) + dirSize(appContext.codeCacheDir)
+        return (before - after).coerceAtLeast(0L)
+    }
+
+    override fun loadVirtualFiles(): List<VirtualFileRecord> {
+        val indexed = readIndex().filter { File(it.localPath).exists() }.toMutableList()
+        val knownPaths = indexed.mapTo(mutableSetOf()) { it.localPath }
+
+        // Reconcile any files saved on disk that aren't in the JSON index yet
+        val subdirs = listOf("photos" to "Images", "audio" to "Audio", "documents" to "Documents", "imports" to "Documents")
+        subdirs.forEach { (dirName, defaultCat) ->
+            val dir = File(virtualRoot, dirName)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.absolutePath !in knownPaths) {
+                        val ext = file.extension.lowercase(Locale.ROOT)
+                        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                            ?: if (defaultCat == "Images") "image/jpeg" else if (defaultCat == "Audio") "audio/mp4" else "application/octet-stream"
+                        indexed.add(
+                            VirtualFileRecord(
+                                id = "vf_${file.name.hashCode().toUInt()}_${file.lastModified()}",
+                                name = file.name,
+                                category = categorizeMimeType(mime, file.name),
+                                sizeBytes = file.length(),
+                                sizeLabel = formatBytesFr(file.length()),
+                                dateLabel = dateFormatter.format(Date(file.lastModified())),
+                                localPath = file.absolutePath,
+                                mimeType = mime,
+                                createdAtMs = file.lastModified(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        val sorted = indexed.sortedByDescending { it.createdAtMs }
+        writeIndex(sorted)
+        return sorted
+    }
+
+    override fun computeVirtualStorageStats(files: List<VirtualFileRecord>): VirtualStorageStats {
+        var photos = 0L
+        var audio = 0L
+        var docs = 0L
+        var other = 0L
+        files.forEach { record ->
+            val actualBytes = File(record.localPath).takeIf { it.exists() }?.length() ?: record.sizeBytes
+            when (record.category) {
+                "Images" -> photos += actualBytes
+                "Audio" -> audio += actualBytes
+                "Documents" -> docs += actualBytes
+                else -> other += actualBytes
+            }
+        }
+        return VirtualStorageStats(
+            totalFilesCount = files.size,
+            totalUsedBytes = photos + audio + docs + other,
+            photosBytes = photos,
+            audioBytes = audio,
+            docsBytes = docs,
+            otherBytes = other,
+        )
+    }
+
+    override fun importFromUri(uri: Uri): Result<VirtualFileRecord> = runCatching {
+        val resolver = appContext.contentResolver
+        var displayName: String? = null
+        var reportedSize = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIdx >= 0) displayName = cursor.getString(nameIdx)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) reportedSize = cursor.getLong(sizeIdx)
+            }
+        }
+        val rawMime = resolver.getType(uri)
+        val fallbackExt = rawMime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        val cleanName = sanitizeFileName(
+            displayName ?: "fichier_${System.currentTimeMillis()}${if (!fallbackExt.isNullOrBlank()) ".$fallbackExt" else ""}",
+        )
+        val mime = rawMime
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(cleanName.substringAfterLast('.', "").lowercase(Locale.ROOT))
+            ?: "application/octet-stream"
+        val category = categorizeMimeType(mime, cleanName)
+        val subdir = when (category) {
+            "Images" -> "photos"
+            "Audio" -> "audio"
+            "Documents" -> "documents"
+            else -> "imports"
+        }
+        val targetDir = File(virtualRoot, subdir).apply { mkdirs() }
+        val destFile = uniqueTargetFile(targetDir, cleanName)
+
+        resolver.openInputStream(uri)?.use { input ->
+            destFile.outputStream().use { output ->
+                input.copyTo(output, bufferSize = 16 * 1024)
+            }
+        } ?: error("Impossible de lire le fichier sélectionné")
+
+        val actualSize = destFile.length().takeIf { it > 0L } ?: reportedSize.coerceAtLeast(0L)
+        val record = VirtualFileRecord(
+            id = "vf_${System.currentTimeMillis()}_${destFile.name.hashCode().toUInt()}",
+            name = cleanName,
+            category = category,
+            sizeBytes = actualSize,
+            sizeLabel = formatBytesFr(actualSize),
+            dateLabel = dateFormatter.format(Date()),
+            localPath = destFile.absolutePath,
+            mimeType = mime,
+            createdAtMs = System.currentTimeMillis(),
+        )
+        prependRecord(record)
+        record
+    }
+
+    override fun createPhotoOutputFile(): File {
+        val dir = File(virtualRoot, "photos").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        return uniqueTargetFile(dir, "OMISSI_IMG_$stamp.jpg")
+    }
+
+    override fun registerCapturedPhoto(file: File, modeLabel: String): VirtualFileRecord {
+        val actualSize = file.length().coerceAtLeast(0L)
+        val record = VirtualFileRecord(
+            id = "cam_${System.currentTimeMillis()}",
+            name = file.name,
+            category = "Images",
+            sizeBytes = actualSize,
+            sizeLabel = formatBytesFr(actualSize),
+            dateLabel = dateFormatter.format(Date()),
+            localPath = file.absolutePath,
+            mimeType = "image/jpeg",
+            createdAtMs = System.currentTimeMillis(),
+        )
+        prependRecord(record)
+        return record
+    }
+
+    override fun createAudioOutputFile(prefix: String): File {
+        val dir = File(virtualRoot, "audio").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val safePrefix = sanitizeFileName(prefix).substringBeforeLast('.')
+        return uniqueTargetFile(dir, "${safePrefix}_$stamp.m4a")
+    }
+
+    override fun registerAudioRecording(file: File, title: String, durationSec: Int): VirtualFileRecord {
+        val actualSize = file.length().coerceAtLeast(0L)
+        val cleanTitle = title.trim().ifBlank { file.nameWithoutExtension }
+        val record = VirtualFileRecord(
+            id = "aud_${System.currentTimeMillis()}",
+            name = if (cleanTitle.endsWith(".m4a", ignoreCase = true)) cleanTitle else "$cleanTitle.m4a",
+            category = "Audio",
+            sizeBytes = actualSize,
+            sizeLabel = formatBytesFr(actualSize),
+            dateLabel = dateFormatter.format(Date()),
+            localPath = file.absolutePath,
+            mimeType = "audio/mp4",
+            durationSec = durationSec.coerceAtLeast(1),
+            createdAtMs = System.currentTimeMillis(),
+        )
+        prependRecord(record)
+        return record
+    }
+
+    override fun deleteVirtualFile(localPath: String): Boolean {
+        val current = readIndex().filterNot { it.localPath == localPath }
+        writeIndex(current)
+        val file = File(localPath)
+        return if (file.exists() && file.absolutePath.startsWith(virtualRoot.absolutePath)) {
+            file.delete()
+        } else false
+    }
+
+    override fun exportVirtualFile(localPath: String, destUri: Uri): Result<Unit> = runCatching {
+        val source = File(localPath)
+        require(source.exists()) { "Fichier virtuel introuvable" }
+        appContext.contentResolver.openOutputStream(destUri)?.use { out ->
+            source.inputStream().use { input ->
+                input.copyTo(out, bufferSize = 16 * 1024)
+            }
+        } ?: error("Impossible d'écrire vers la destination du téléphone")
+    }
+
+    private fun prependRecord(record: VirtualFileRecord) {
+        val existing = readIndex().filterNot { it.localPath == record.localPath }
+        writeIndex(listOf(record) + existing)
+    }
+
+    private fun readIndex(): List<VirtualFileRecord> {
+        if (!indexFile.exists()) return emptyList()
+        return runCatching {
+            val raw = indexFile.readText()
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        VirtualFileRecord(
+                            id = obj.optString("id"),
+                            name = obj.optString("name"),
+                            category = obj.optString("category", "Documents"),
+                            sizeBytes = obj.optLong("sizeBytes", 0L),
+                            sizeLabel = obj.optString("sizeLabel", "0 Ko"),
+                            dateLabel = obj.optString("dateLabel", "Aujourd'hui"),
+                            localPath = obj.optString("localPath"),
+                            mimeType = obj.optString("mimeType", "application/octet-stream"),
+                            durationSec = obj.optInt("durationSec", 0),
+                            createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeIndex(records: List<VirtualFileRecord>) {
+        runCatching {
+            val arr = JSONArray()
+            records.forEach { rec ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", rec.id)
+                        put("name", rec.name)
+                        put("category", rec.category)
+                        put("sizeBytes", rec.sizeBytes)
+                        put("sizeLabel", rec.sizeLabel)
+                        put("dateLabel", rec.dateLabel)
+                        put("localPath", rec.localPath)
+                        put("mimeType", rec.mimeType)
+                        put("durationSec", rec.durationSec)
+                        put("createdAtMs", rec.createdAtMs)
+                    },
+                )
+            }
+            indexFile.writeText(arr.toString())
+        }
+    }
+
+    private fun uniqueTargetFile(dir: File, desiredName: String): File {
+        var candidate = File(dir, desiredName)
+        if (!candidate.exists()) return candidate
+        val base = desiredName.substringBeforeLast('.', desiredName)
+        val ext = desiredName.substringAfterLast('.', "")
+        var index = 1
+        while (candidate.exists() && index < 500) {
+            val suffix = if (ext.isNotEmpty()) "${base}_$index.$ext" else "${base}_$index"
+            candidate = File(dir, suffix)
+            index++
+        }
+        return candidate
+    }
+
+    private fun sanitizeFileName(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
+        return cleaned.ifBlank { "fichier_${System.currentTimeMillis()}" }.take(96)
+    }
+
+    private fun dirSize(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        var total = 0L
+        dir.listFiles()?.forEach { child ->
+            total += dirSize(child)
+        }
+        return total
+    }
+
+    private fun deleteChildren(dir: File?) {
+        if (dir == null || !dir.exists()) return
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                deleteChildren(child)
+            }
+            runCatching { child.delete() }
+        }
+    }
+}
+
+class OmissiAudioController(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var player: MediaPlayer? = null
+
+    fun startRecording(outputFile: File): Result<Unit> = runCatching {
+        stopRecording()
+        val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context.applicationContext)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        rec.apply {
+            setAudioSource(MediaRecorder.AudioSource.MIC)
+            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            setAudioEncodingBitRate(128_000)
+            setAudioSamplingRate(44_100)
+            setOutputFile(outputFile.absolutePath)
+            prepare()
+            start()
+        }
+        recorder = rec
+    }
+
+    fun pauseRecording() {
+        runCatching { recorder?.pause() }
+    }
+
+    fun resumeRecording() {
+        runCatching { recorder?.resume() }
+    }
+
+    fun pollAmplitudeNormalized(): Float {
+        val raw = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+        return (raw / 24000f).coerceIn(0f, 1f)
+    }
+
+    fun stopRecording() {
+        val rec = recorder ?: return
+        recorder = null
+        runCatching { rec.stop() }
+        runCatching { rec.reset() }
+        runCatching { rec.release() }
+    }
+
+    fun playFile(
+        path: String,
+        onPrepared: (durationMs: Int) -> Unit = {},
+        onCompletion: () -> Unit = {},
+        onError: (String) -> Unit = {},
+    ) {
+        stopPlayback()
+        val file = File(path)
+        if (!file.exists()) {
+            onError("Fichier audio introuvable")
+            return
+        }
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnCompletionListener {
+                    stopPlayback()
+                    onCompletion()
+                }
+                setOnErrorListener { _, _, _ ->
+                    stopPlayback()
+                    onError("Lecture audio impossible")
+                    true
+                }
+                prepare()
+                start()
+            }
+            player = mp
+            onPrepared(mp.duration.coerceAtLeast(1000))
+        }.onFailure { err ->
+            stopPlayback()
+            onError(err.localizedMessage ?: "Erreur lecture audio")
+        }
+    }
+
+    fun playbackPositionMs(): Int = runCatching { player?.currentPosition ?: 0 }.getOrDefault(0)
+
+    fun isPlaying(): Boolean = runCatching { player?.isPlaying == true }.getOrDefault(false)
+
+    fun stopPlayback() {
+        val mp = player ?: return
+        player = null
+        runCatching { if (mp.isPlaying) mp.stop() }
+        runCatching { mp.reset() }
+        runCatching { mp.release() }
+    }
+
+    fun releaseAll() {
+        stopRecording()
+        stopPlayback()
+    }
+}
+
+fun openVirtualFileExternally(context: Context, localPath: String, mimeType: String?) {
+    val file = File(localPath)
+    if (!file.exists()) {
+        Toast.makeText(context, "Fichier introuvable sur l'appareil", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mimeType ?: "*/*")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, "Ouvrir avec"))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Aucune application compatible installée", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun shareVirtualFileExternally(
+    context: Context,
+    localPath: String,
+    title: String,
+    mimeType: String?,
+) {
+    val file = File(localPath)
+    if (!file.exists()) {
+        Toast.makeText(context, "Fichier introuvable sur l'appareil", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mimeType ?: "*/*"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, "Partager $title"))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Partage indisponible", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun openAppPermissionSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null),
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+fun isDeviceBiometricReady(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val bm = context.getSystemService(BiometricManager::class.java) ?: return false
+        return runCatching {
+            @Suppress("DEPRECATION")
+            bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+        }.getOrDefault(false)
+    }
+    return false
+}
+
+fun authenticateWithDeviceBiometrics(
+    context: Context,
+    title: String,
+    subtitle: String,
+    onSuccess: () -> Unit,
+    onFailure: (String) -> Unit,
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        onFailure("Biométrie non prise en charge sur cette version Android")
+        return
+    }
+    val executor = ContextCompat.getMainExecutor(context)
+    val cancelSignal = CancellationSignal()
+    val prompt = BiometricPrompt.Builder(context)
+        .setTitle(title)
+        .setSubtitle(subtitle)
+        .setNegativeButton("Utiliser le PIN", executor) { _, _ -> }
+        .build()
+
+    prompt.authenticate(
+        cancelSignal,
+        executor,
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED &&
+                    errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                ) {
+                    onFailure(errString?.toString() ?: "Vérification biométrique annulée")
+                }
+            }
+        },
+    )
+}
+
+fun formatBytesFr(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe < 1024L -> "$safe o"
+        safe < 1024L * 1024L -> "${(safe / 1024L).coerceAtLeast(1L)} Ko"
+        safe < 1024L * 1024L * 1024L ->
+            "${String.format(Locale.FRANCE, "%.1f", safe / (1024f * 1024f))} Mo"
+        else -> "${String.format(Locale.FRANCE, "%.2f", safe / (1024f * 1024f * 1024f))} Go"
+    }
+}
+
+fun categorizeMimeType(mimeType: String?, fileName: String): String {
+    val lowerMime = mimeType.orEmpty().lowercase(Locale.ROOT)
+    val lowerName = fileName.lowercase(Locale.ROOT)
+    return when {
+        lowerMime.startsWith("image/") ||
+            lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") ||
+            lowerName.endsWith(".png") || lowerName.endsWith(".webp") -> "Images"
+        lowerMime.startsWith("audio/") ||
+            lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") ||
+            lowerName.endsWith(".wav") || lowerName.endsWith(".ogg") -> "Audio"
+        lowerName.endsWith(".apk") ||
+            lowerMime == "application/vnd.android.package-archive" -> "Installations"
+        else -> "Documents"
+    }
+}

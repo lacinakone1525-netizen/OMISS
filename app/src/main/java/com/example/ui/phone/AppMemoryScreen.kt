@@ -1,5 +1,7 @@
 package com.example.ui.phone
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -22,13 +24,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -39,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -54,8 +67,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.device.formatBytesFr
 import java.util.Locale
 
 @Composable
@@ -64,6 +79,11 @@ fun AppMemoryScreen(
     onOptimizeMemory: () -> Unit,
     onCleanCache: () -> Unit,
     onStopProcess: (String) -> Unit,
+    onRefreshTelemetry: () -> Unit = {},
+    onImportPhysicalUris: (List<android.net.Uri>) -> Unit = {},
+    onOpenFilesApp: () -> Unit = {},
+    onOpenCameraApp: () -> Unit = {},
+    onOpenVoiceApp: () -> Unit = {},
     onToggleCloudProvider: (String) -> Unit = {},
     onOpenCloudProvider: (CloudStorageProvider) -> Unit = {},
     onDismissCloudError: () -> Unit = {},
@@ -77,20 +97,45 @@ fun AppMemoryScreen(
             SamplePhoneData.reliableCloudProviders.filter { selectedCloudCategory in it.categories }
         }
     }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportPhysicalUris(uris)
+        }
+    }
+
+    val tel = uiState.physicalTelemetry
+    val vStats = uiState.virtualStorageStats
+    val activatedCloudGb = SamplePhoneData.reliableCloudProviders
+        .filter { it.id in uiState.activeCloudProviderIds }
+        .sumOf { it.freeGb }
+
     val ramUsedGb = uiState.ramUsedMb / 1024f
     val ramFraction by animateFloatAsState(
-        targetValue = (ramUsedGb / uiState.ramTotalGb).coerceIn(0.08f, 1f),
+        targetValue = (ramUsedGb / uiState.ramTotalGb.coerceAtLeast(1f)).coerceIn(0.06f, 1f),
         animationSpec = tween(420),
         label = "ram_progress",
     )
 
-    val cacheGb = uiState.storageCacheMb / 1024f
-    val storageUsedGb = uiState.storageSystemGb + uiState.storageAppsGb +
-        uiState.storageMediaGb + uiState.storageDocsGb + cacheGb
-    val storageFraction by animateFloatAsState(
-        targetValue = (storageUsedGb / uiState.storageTotalGb).coerceIn(0.1f, 1f),
+    val physicalTotalGb = if (tel.isLiveHardware) tel.physicalStorageTotalGb else uiState.storageTotalGb
+    val physicalUsedGb = if (tel.isLiveHardware) {
+        tel.physicalStorageUsedGb
+    } else {
+        uiState.storageSystemGb + uiState.storageAppsGb + uiState.storageMediaGb + uiState.storageDocsGb + (uiState.storageCacheMb / 1024f)
+    }
+    val physicalFreeGb = (physicalTotalGb - physicalUsedGb).coerceAtLeast(0f)
+    val physicalFraction by animateFloatAsState(
+        targetValue = (physicalUsedGb / physicalTotalGb.coerceAtLeast(1f)).coerceIn(0.05f, 1f),
         animationSpec = tween(420),
-        label = "storage_progress",
+        label = "physical_storage_progress",
+    )
+
+    val virtualFraction by animateFloatAsState(
+        targetValue = (vStats.totalUsedBytes.toFloat() / vStats.virtualQuotaBytes.coerceAtLeast(1L).toFloat()).coerceIn(0.03f, 1f),
+        animationSpec = tween(420),
+        label = "virtual_storage_progress",
     )
 
     Column(
@@ -102,7 +147,7 @@ fun AppMemoryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -111,13 +156,21 @@ fun AppMemoryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFF10B981))
-                    Text("Mémoire & Stockage", style = MaterialTheme.typography.headlineSmall)
+                    Column {
+                        Text("Mémoire & Stockage", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text = if (tel.isLiveHardware) "Capteurs téléphone en temps réel" else "Système OMISSI",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF10B981),
+                        )
+                    }
                 }
-                Text(
-                    text = "${String.format(Locale.FRANCE, "%.1f", ramUsedGb)} / ${uiState.ramTotalGb.toInt()} Go",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFF10B981),
-                )
+                IconButton(
+                    onClick = onRefreshTelemetry,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser")
+                }
             }
         }
 
@@ -126,37 +179,6 @@ fun AppMemoryScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (uiState.cloudSyncActive) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0x1A38BDF8),
-                        border = BorderStroke(1.dp, Color(0x4438BDF8)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Cloud OMISSI indépendant actif",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                Text(
-                                    text = "État mémoire, cache, notes, tâches et coffre sauvegardés dans votre compte Google.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             if (uiState.cloudSyncError != null) {
                 item {
                     Surface(
@@ -183,12 +205,7 @@ fun AppMemoryScreen(
                                 onClick = onDismissCloudError,
                                 modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Fermer l'alerte cloud",
-                                    tint = Color(0xFFFCA5A5),
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                Icon(Icons.Rounded.Close, contentDescription = "Fermer l'alerte cloud", tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -221,7 +238,125 @@ fun AppMemoryScreen(
                 }
             }
 
-            // RAM Hero Card
+            // 1. OMISSI Virtual Storage Card (Clearly fixed & comfortable for users)
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF13192C),
+                    border = BorderStroke(1.dp, Color(0x5538BDF8)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("virtual_storage_card"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.linearGradient(listOf(Color(0xFF131E36), Color(0xFF0E2530))))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.SdStorage, contentDescription = null, tint = Color(0xFF38BDF8))
+                                Column {
+                                    Text("Stockage Virtuel OMISSI", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                    Text(
+                                        text = "${vStats.totalFilesCount} fichiers actifs • ${if (uiState.cloudSyncActive) "Synchronisé Cloud" else "Local sécurisé"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFBAE6FD),
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0x2A38BDF8),
+                            ) {
+                                Text(
+                                    text = formatBytesFr(vStats.totalUsedBytes),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFF7DD3FC),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Espace personnel confortable : vos photos CaméraX, mémos micro et fichiers importés du téléphone sont accessibles, partageables et exportables à tout moment.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+
+                        LinearProgressIndicator(
+                            progress = { virtualFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = Color(0xFF38BDF8),
+                            trackColor = Color.White.copy(alpha = 0.14f),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Coffre local : ${formatBytesFr(vStats.totalUsedBytes)} / 2 Go",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.8f),
+                            )
+                            Text(
+                                text = if (activatedCloudGb > 0) "+$activatedCloudGb Go Cloud actifs" else "112 Go Cloud dispo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF6EE7B7),
+                            )
+                        }
+
+                        StorageCategoryRowDark("Photos & Caméra", formatBytesFr(vStats.photosBytes), Color(0xFFF59E0B))
+                        StorageCategoryRowDark("Mémos Audio & Micro", formatBytesFr(vStats.audioBytes), Color(0xFFEF4444))
+                        StorageCategoryRowDark("Documents & Imports tél.", formatBytesFr(vStats.docsBytes + vStats.otherBytes), Color(0xFF14B8A6))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF081520)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("memory_import_file_button"),
+                            ) {
+                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Importer tél.", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenFilesApp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("memory_open_files_button"),
+                            ) {
+                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Mes fichiers", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Real Physical RAM Hero Card
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -232,13 +367,9 @@ fun AppMemoryScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF141B2D), Color(0xFF0E221D)),
-                                ),
-                            )
+                            .background(Brush.linearGradient(listOf(Color(0xFF141B2D), Color(0xFF0E221D))))
                             .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -246,23 +377,16 @@ fun AppMemoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column {
+                                Text("RAM du Téléphone Physique", style = MaterialTheme.typography.titleMedium, color = Color.White)
                                 Text(
-                                    text = "Mémoire vive (RAM)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                )
-                                Text(
-                                    text = "${uiState.ramUsedMb} Mo utilisés • ${((1f - ramFraction) * 100).toInt()}% disponible",
+                                    text = "${uiState.ramUsedMb} Mo utilisés • ${tel.ramAvailableMb} Mo libres",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFA7F3D0),
                                 )
                             }
                             Text(
                                 text = "${(ramFraction * 100).toInt()}%",
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 26.sp,
-                                ),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, fontSize = 26.sp),
                                 color = Color(0xFF34D399),
                             )
                         }
@@ -280,40 +404,31 @@ fun AppMemoryScreen(
                         Button(
                             onClick = onOptimizeMemory,
                             enabled = !uiState.isOptimizingMemory,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF10B981),
-                                contentColor = Color(0xFF091310),
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color(0xFF091310)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
                                 .testTag("optimize_memory_button"),
                         ) {
                             if (uiState.isOptimizingMemory) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color(0xFF091310),
-                                )
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF091310))
                                 Spacer(Modifier.size(8.dp))
                                 Text("Optimisation en cours…")
                             } else {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(8.dp))
-                                Text("Optimiser la mémoire")
+                                Text("Optimiser RAM & Cache réel")
                             }
                         }
                     }
                 }
             }
 
-            // Storage Breakdown Card
+            // 3. Real Physical Phone Storage & Live Sensors Card
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -324,42 +439,78 @@ fun AppMemoryScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(Icons.Rounded.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                Text("Stockage interne", style = MaterialTheme.typography.titleMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                Text("Stockage Téléphone Physique", style = MaterialTheme.typography.titleMedium)
                             }
                             Text(
-                                text = "${String.format(Locale.FRANCE, "%.1f", storageUsedGb)} / ${uiState.storageTotalGb.toInt()} Go",
+                                text = "${String.format(Locale.FRANCE, "%.1f", physicalUsedGb)} / ${String.format(Locale.FRANCE, "%.0f", physicalTotalGb)} Go",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
                         }
 
-                        // Multi-segment storage bar
-                        Row(
+                        LinearProgressIndicator(
+                            progress = { physicalFraction },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(MaterialTheme.colorScheme.surface),
-                        ) {
-                            val total = uiState.storageTotalGb
-                            Box(Modifier.weight((uiState.storageSystemGb / total).coerceAtLeast(0.01f)).height(10.dp).background(Color(0xFF6366F1)))
-                            Box(Modifier.weight((uiState.storageAppsGb / total).coerceAtLeast(0.01f)).height(10.dp).background(Color(0xFF3B82F6)))
-                            Box(Modifier.weight((uiState.storageMediaGb / total).coerceAtLeast(0.01f)).height(10.dp).background(Color(0xFFF59E0B)))
-                            Box(Modifier.weight((uiState.storageDocsGb / total).coerceAtLeast(0.01f)).height(10.dp).background(Color(0xFF14B8A6)))
-                            Box(Modifier.weight((cacheGb / total).coerceAtLeast(0.005f)).height(10.dp).background(Color(0xFFEF4444)))
-                            Box(Modifier.weight((1f - storageFraction).coerceAtLeast(0.05f)).height(10.dp))
-                        }
+                                .clip(RoundedCornerShape(5.dp)),
+                        )
 
-                        StorageCategoryRow("Système OMISSI", "${String.format(Locale.FRANCE, "%.1f", uiState.storageSystemGb)} Go", Color(0xFF6366F1))
-                        StorageCategoryRow("Applications", "${String.format(Locale.FRANCE, "%.1f", uiState.storageAppsGb)} Go", Color(0xFF3B82F6))
-                        StorageCategoryRow("Photos & Médias", "${String.format(Locale.FRANCE, "%.1f", uiState.storageMediaGb)} Go", Color(0xFFF59E0B))
-                        StorageCategoryRow("Documents & APK", "${String.format(Locale.FRANCE, "%.1f", uiState.storageDocsGb)} Go", Color(0xFF14B8A6))
-                        StorageCategoryRow("Cache temporaire", "${uiState.storageCacheMb} Mo", Color(0xFFEF4444))
+                        StorageCategoryRow(
+                            label = "Espace libre sur le téléphone",
+                            value = "${String.format(Locale.FRANCE, "%.1f", physicalFreeGb)} Go",
+                            dotColor = Color(0xFF10B981),
+                        )
+                        StorageCategoryRow(
+                            label = "Espace occupé (Système & Apps)",
+                            value = "${String.format(Locale.FRANCE, "%.1f", physicalUsedGb)} Go",
+                            dotColor = Color(0xFF6366F1),
+                        )
+                        StorageCategoryRow(
+                            label = "Cache OMISSI nettoyable",
+                            value = if (tel.appCacheBytes > 0L) formatBytesFr(tel.appCacheBytes) else "${uiState.storageCacheMb} Mo",
+                            dotColor = Color(0xFFEF4444),
+                        )
+
+                        // Live Hardware Strip
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HardwareBadgePill(
+                                icon = if (uiState.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                                label = "${uiState.batteryLevel}%",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HardwareBadgePill(
+                                icon = Icons.Rounded.Wifi,
+                                label = tel.networkLabel,
+                                modifier = Modifier.weight(1.3f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenCameraApp,
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(if (tel.hasCamera) "Caméra prête" else "Caméra", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenVoiceApp,
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(if (tel.hasMicrophone) "Micro prêt" else "Micro", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
 
                         FilledTonalButton(
                             onClick = onCleanCache,
@@ -396,9 +547,7 @@ fun AppMemoryScreen(
             items(uiState.memoryProcesses, key = { it.id }) { proc ->
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
                 ) {
                     Row(
                         modifier = Modifier
@@ -431,6 +580,28 @@ fun AppMemoryScreen(
 }
 
 @Composable
+private fun HardwareBadgePill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(16.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
 private fun StorageCategoryRow(
     label: String,
     value: String,
@@ -457,6 +628,37 @@ private fun StorageCategoryRow(
             text = value,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun StorageCategoryRowDark(
+    label: String,
+    value: String,
+    dotColor: Color,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.88f))
+        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
         )
     }
 }

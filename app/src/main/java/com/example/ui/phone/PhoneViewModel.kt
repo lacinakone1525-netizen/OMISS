@@ -6,11 +6,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.cloud.OmissiCloudSync
+import com.example.device.DeviceHardwareBridge
+import com.example.device.VirtualFileRecord
+import com.example.device.formatBytesFr
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateStatus
 import com.example.update.GitHubReleaseUpdateChecker
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +26,8 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -68,6 +75,8 @@ class PhoneViewModel(
     private val installedVersionCode: Int = BuildConfig.VERSION_CODE,
     private val installedVersionName: String = BuildConfig.VERSION_NAME,
     private val localPinStore: LocalPinStore? = null,
+    private val hardwareBridge: DeviceHardwareBridge? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val initialPinConfig = localPinStore?.loadPinConfig()
@@ -88,13 +97,128 @@ class PhoneViewModel(
     private val secondsFormat = SimpleDateFormat("ss", Locale.FRANCE)
     private val dateFormat = SimpleDateFormat("EEEE d MMM", Locale.FRANCE)
     private var workspaceSeedJob: Job? = null
+    private var latestCloudFiles: List<FileEntry> = emptyList()
 
     init {
         startLiveClock()
         startStopwatchTicker()
         startMusicTicker()
+        if (hardwareBridge != null) {
+            refreshHardwareAndVirtualStorage()
+            startHardwareTelemetryLoop()
+        }
         startCloudSync()
         checkForAppUpdates(silent = true)
+    }
+
+    fun dismissVirtualStatusMessage() {
+        _uiState.update { it.copy(virtualStatusMessage = null) }
+    }
+
+    fun refreshHardwareAndVirtualStorage() {
+        val bridge = hardwareBridge ?: return
+        viewModelScope.launch {
+            val (telemetry, records, stats) = withContext(ioDispatcher) {
+                val tel = bridge.readPhysicalTelemetry()
+                val files = bridge.loadVirtualFiles()
+                val vStats = bridge.computeVirtualStorageStats(files)
+                Triple(tel, files, vStats)
+            }
+            applyVirtualRecordsAndTelemetry(telemetry, records, stats)
+        }
+    }
+
+    private fun startHardwareTelemetryLoop() {
+        val bridge = hardwareBridge ?: return
+        viewModelScope.launch {
+            while (true) {
+                delay(15_000L)
+                val telemetry = withContext(ioDispatcher) { bridge.readPhysicalTelemetry() }
+                _uiState.update { state ->
+                    state.copy(
+                        physicalTelemetry = telemetry,
+                        ramTotalGb = telemetry.ramTotalGb,
+                        ramUsedMb = telemetry.ramUsedMb,
+                        storageTotalGb = telemetry.physicalStorageTotalGb,
+                        storageCacheMb = telemetry.appCacheMb,
+                        batteryLevel = telemetry.batteryLevel,
+                        isCharging = telemetry.isCharging,
+                        signalBars = telemetry.signalBars,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyVirtualRecordsAndTelemetry(
+        telemetry: com.example.device.PhysicalDeviceTelemetry,
+        records: List<VirtualFileRecord>,
+        stats: com.example.device.VirtualStorageStats,
+    ) {
+        val virtualFileEntries = records.map { rec ->
+            FileEntry(
+                id = rec.id,
+                name = rec.name,
+                category = rec.category,
+                sizeLabel = rec.sizeLabel,
+                dateLabel = rec.dateLabel,
+                localPath = rec.localPath,
+                mimeType = rec.mimeType,
+                sizeBytes = rec.sizeBytes,
+                durationSec = rec.durationSec,
+                isVirtualDeviceFile = true,
+            )
+        }
+        val virtualIds = virtualFileEntries.mapTo(mutableSetOf()) { it.id }
+        val mergedFiles = if (latestCloudFiles.isEmpty()) {
+            val baseSamples = SamplePhoneData.files.filterNot { it.id in virtualIds }
+            virtualFileEntries + baseSamples
+        } else {
+            virtualFileEntries + latestCloudFiles.filterNot { it.id in virtualIds }
+        }
+        val virtualPhotos = records
+            .filter { it.category == "Images" }
+            .map { rec ->
+                GalleryPhoto(
+                    id = rec.id,
+                    title = rec.name.substringBeforeLast('.'),
+                    location = "Téléphone / OMISSI",
+                    dateLabel = rec.dateLabel,
+                    resolution = rec.sizeLabel,
+                    gradientStart = Color(0xFF1E1B4B),
+                    gradientEnd = Color(0xFFF59E0B),
+                    accentColor = Color(0xFFFDE68A),
+                    localPath = rec.localPath,
+                )
+            }
+        val voiceNotes = records
+            .filter { it.category == "Audio" }
+            .map { rec ->
+                VoiceNote(
+                    id = rec.id,
+                    title = rec.name.substringBeforeLast('.'),
+                    durationSec = rec.durationSec.coerceAtLeast(1),
+                    sizeLabel = rec.sizeLabel,
+                    dateLabel = rec.dateLabel,
+                    localPath = rec.localPath,
+                )
+            }
+        _uiState.update { state ->
+            state.copy(
+                physicalTelemetry = telemetry,
+                virtualStorageStats = stats,
+                ramTotalGb = telemetry.ramTotalGb,
+                ramUsedMb = telemetry.ramUsedMb,
+                storageTotalGb = telemetry.physicalStorageTotalGb,
+                storageCacheMb = telemetry.appCacheMb,
+                batteryLevel = telemetry.batteryLevel,
+                isCharging = telemetry.isCharging,
+                signalBars = telemetry.signalBars,
+                files = mergedFiles,
+                galleryPhotos = virtualPhotos + SamplePhoneData.photos,
+                voiceNotes = voiceNotes,
+            )
+        }
     }
 
     fun dismissCloudError() {
@@ -186,8 +310,8 @@ class PhoneViewModel(
                             isWifiEnabled = profile.wifiEnabled,
                             isBluetoothEnabled = profile.bluetoothEnabled,
                             brightness = profile.brightness.toFloat().coerceIn(0.2f, 1.0f),
-                            ramUsedMb = profile.ramUsedMb.toInt().coerceIn(1000, 8192),
-                            storageCacheMb = profile.storageCacheMb.toInt().coerceIn(0, 16384),
+                            ramUsedMb = if (hardwareBridge != null) state.ramUsedMb else profile.ramUsedMb.toInt().coerceIn(1000, 8192),
+                            storageCacheMb = if (hardwareBridge != null) state.storageCacheMb else profile.storageCacheMb.toInt().coerceIn(0, 16384),
                             storageDocsGb = profile.storageDocsGb.toFloat().coerceIn(0f, 128f),
                             lastMemoryCleanupLabel = profile.lastCleanupLabel ?: state.lastMemoryCleanupLabel,
                             cloudSyncActive = true,
@@ -265,7 +389,12 @@ class PhoneViewModel(
                             dateLabel = doc.dateLabel,
                         )
                     }
-                _uiState.update { it.copy(files = mapped) }
+                latestCloudFiles = mapped
+                _uiState.update { state ->
+                    val localVirtual = state.files.filter { it.isVirtualDeviceFile }
+                    val localIds = localVirtual.mapTo(mutableSetOf()) { it.id }
+                    state.copy(files = localVirtual + mapped.filterNot { it.id in localIds })
+                }
             }
             .catch { error -> handleCloudFlowError(error) }
             .launchIn(viewModelScope)
@@ -579,6 +708,16 @@ class PhoneViewModel(
         }
     }
 
+    fun unlockPrivateSpaceWithBiometrics() {
+        _uiState.update {
+            it.copy(
+                isPrivateSpaceUnlocked = true,
+                privateSpaceEnteredPin = "",
+                privateSpaceError = null,
+            )
+        }
+    }
+
     fun closeRecentApp(appId: PhoneAppId) {
         _uiState.update { state ->
             val nextRecents = state.recentApps.filterNot { it == appId }
@@ -735,6 +874,112 @@ class PhoneViewModel(
         }
     }
 
+    fun registerCapturedPhotoFile(file: File, modeLabel: String) {
+        val bridge = hardwareBridge ?: run {
+            capturePhoto(modeLabel)
+            return
+        }
+        viewModelScope.launch {
+            val record = withContext(ioDispatcher) {
+                bridge.registerCapturedPhoto(file, modeLabel)
+            }
+            refreshHardwareAndVirtualStorage()
+            val cloudEntry = FileEntry(
+                id = record.id,
+                name = record.name,
+                category = record.category,
+                sizeLabel = record.sizeLabel,
+                dateLabel = record.dateLabel,
+            )
+            launchCloudWrite { repo, uid -> repo.addFile(uid, cloudEntry) }
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Photo enregistrée : ${record.name} (${record.sizeLabel})")
+            }
+        }
+    }
+
+    fun createPhotoOutputFile(): File? = hardwareBridge?.createPhotoOutputFile()
+
+    fun createAudioOutputFile(prefix: String = "vocal"): File? = hardwareBridge?.createAudioOutputFile(prefix)
+
+    fun registerAudioRecording(file: File, title: String, durationSec: Int) {
+        val bridge = hardwareBridge ?: return
+        viewModelScope.launch {
+            val record = withContext(ioDispatcher) {
+                bridge.registerAudioRecording(file, title, durationSec)
+            }
+            refreshHardwareAndVirtualStorage()
+            val cloudEntry = FileEntry(
+                id = record.id,
+                name = record.name,
+                category = record.category,
+                sizeLabel = record.sizeLabel,
+                dateLabel = record.dateLabel,
+            )
+            launchCloudWrite { repo, uid -> repo.addFile(uid, cloudEntry) }
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Mémo vocal sauvegardé : ${record.name} (${record.sizeLabel})")
+            }
+        }
+    }
+
+    fun importPhysicalUris(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        val bridge = hardwareBridge ?: return
+        viewModelScope.launch {
+            var importedCount = 0
+            var totalBytes = 0L
+            val importedRecords = mutableListOf<VirtualFileRecord>()
+            withContext(ioDispatcher) {
+                uris.forEach { uri ->
+                    bridge.importFromUri(uri).onSuccess { rec ->
+                        importedCount++
+                        totalBytes += rec.sizeBytes
+                        importedRecords += rec
+                    }
+                }
+            }
+            refreshHardwareAndVirtualStorage()
+            importedRecords.forEach { rec ->
+                val cloudEntry = FileEntry(
+                    id = rec.id,
+                    name = rec.name,
+                    category = rec.category,
+                    sizeLabel = rec.sizeLabel,
+                    dateLabel = rec.dateLabel,
+                )
+                launchCloudWrite { repo, uid -> repo.addFile(uid, cloudEntry) }
+            }
+            _uiState.update {
+                it.copy(
+                    virtualStatusMessage = if (importedCount > 0) {
+                        "$importedCount fichier(s) importé(s) dans le stockage OMISSI (${formatBytesFr(totalBytes)})"
+                    } else {
+                        "Aucun fichier importé."
+                    },
+                )
+            }
+        }
+    }
+
+    fun exportVirtualFile(localPath: String, destUri: android.net.Uri) {
+        val bridge = hardwareBridge ?: return
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                bridge.exportVirtualFile(localPath, destUri)
+            }
+            _uiState.update {
+                it.copy(
+                    virtualStatusMessage = if (result.isSuccess) {
+                        "Fichier exporté sur votre téléphone physique."
+                    } else {
+                        result.exceptionOrNull()?.localizedMessage ?: "Échec de l'exportation"
+                    },
+                )
+            }
+        }
+    }
+
     // Phone Dialer
     fun appendDialDigit(digit: String) {
         _uiState.update { state ->
@@ -861,6 +1106,16 @@ class PhoneViewModel(
         _uiState.update { state ->
             state.copy(
                 isVaultUnlocked = false,
+                enteredPin = "",
+                vaultError = null,
+            )
+        }
+    }
+
+    fun unlockVaultWithBiometrics() {
+        _uiState.update { state ->
+            state.copy(
+                isVaultUnlocked = true,
                 enteredPin = "",
                 vaultError = null,
             )
@@ -1063,7 +1318,17 @@ class PhoneViewModel(
     }
 
     fun toggleFlashlight() {
-        _uiState.update { it.copy(isFlashlightOn = !it.isFlashlightOn) }
+        val next = !_uiState.value.isFlashlightOn
+        val bridge = hardwareBridge
+        val applied = bridge?.setTorchEnabled(next) ?: true
+        _uiState.update {
+            it.copy(
+                isFlashlightOn = if (applied) next else false,
+                virtualStatusMessage = if (!applied) {
+                    "Lampe torche matérielle non disponible sur cet appareil"
+                } else it.virtualStatusMessage,
+            )
+        }
     }
 
     fun toggleDoNotDisturb() {
@@ -1089,6 +1354,45 @@ class PhoneViewModel(
         _uiState.update { it.copy(isOptimizingMemory = true) }
         viewModelScope.launch {
             delay(450L)
+            val bridge = hardwareBridge
+            if (bridge != null) {
+                val (freedBytes, telemetry) = withContext(ioDispatcher) {
+                    val freed = bridge.clearAppCache()
+                    val tel = bridge.readPhysicalTelemetry()
+                    freed to tel
+                }
+                val removableRam = current.memoryProcesses.filter { !it.isSystem }.sumOf { it.ramMb }
+                val freedLabel = buildString {
+                    append("Optimisation terminée : ")
+                    if (freedBytes > 0L) append("${formatBytesFr(freedBytes)} de cache nettoyés")
+                    else append("cache déjà propre")
+                    if (removableRam > 0) append(" • $removableRam Mo libérés")
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        isOptimizingMemory = false,
+                        physicalTelemetry = telemetry,
+                        ramTotalGb = telemetry.ramTotalGb,
+                        ramUsedMb = telemetry.ramUsedMb,
+                        storageTotalGb = telemetry.physicalStorageTotalGb,
+                        storageCacheMb = telemetry.appCacheMb,
+                        memoryProcesses = state.memoryProcesses.filter { it.isSystem },
+                        lastMemoryCleanupLabel = freedLabel,
+                    )
+                }
+                launchCloudWrite { repo, uid ->
+                    repo.updateProfileFields(
+                        uid,
+                        mapOf(
+                            "ramUsedMb" to telemetry.ramUsedMb.toLong(),
+                            "storageCacheMb" to telemetry.appCacheMb.toLong(),
+                            "lastCleanupLabel" to freedLabel.take(160),
+                        ),
+                    )
+                }
+                return@launch
+            }
+
             var nextRam = 0
             var cleanupLabel = ""
             _uiState.update { state ->
@@ -1128,6 +1432,39 @@ class PhoneViewModel(
     }
 
     fun cleanStorageCache() {
+        val bridge = hardwareBridge
+        if (bridge != null) {
+            viewModelScope.launch {
+                val (freedBytes, telemetry) = withContext(ioDispatcher) {
+                    val freed = bridge.clearAppCache()
+                    val tel = bridge.readPhysicalTelemetry()
+                    freed to tel
+                }
+                val label = if (freedBytes > 0L) {
+                    "${formatBytesFr(freedBytes)} de cache réel nettoyés"
+                } else {
+                    "Le cache de l'appareil est déjà propre"
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        physicalTelemetry = telemetry,
+                        storageCacheMb = telemetry.appCacheMb,
+                        lastMemoryCleanupLabel = label,
+                    )
+                }
+                launchCloudWrite { repo, uid ->
+                    repo.updateProfileFields(
+                        uid,
+                        mapOf(
+                            "storageCacheMb" to telemetry.appCacheMb.toLong(),
+                            "lastCleanupLabel" to label.take(160),
+                        ),
+                    )
+                }
+            }
+            return
+        }
+
         val freed = (_uiState.value.storageCacheMb - 48).coerceAtLeast(0)
         val label = if (freed > 0) {
             "$freed Mo de cache temporaire nettoyés"
@@ -1195,8 +1532,20 @@ class PhoneViewModel(
     }
 
     fun deleteFile(fileId: String) {
+        val target = _uiState.value.files.find { it.id == fileId }
+        val localPath = target?.localPath
         _uiState.update { state ->
-            state.copy(files = state.files.filterNot { it.id == fileId })
+            state.copy(
+                files = state.files.filterNot { it.id == fileId },
+                galleryPhotos = state.galleryPhotos.filterNot { it.id == fileId },
+                voiceNotes = state.voiceNotes.filterNot { it.id == fileId },
+            )
+        }
+        if (localPath != null && hardwareBridge != null) {
+            viewModelScope.launch {
+                withContext(ioDispatcher) { hardwareBridge.deleteVirtualFile(localPath) }
+                refreshHardwareAndVirtualStorage()
+            }
         }
         launchCloudWrite { repo, uid -> repo.deleteFile(uid, fileId) }
     }

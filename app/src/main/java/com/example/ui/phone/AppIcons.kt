@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
@@ -284,6 +285,17 @@ fun AppIconArtwork(
                         drawCircle(Color.White.copy(alpha = 0.7f), r * 0.055f, Offset(cx - r * 0.08f, cy - r * 0.08f))
                         drawCircle(Color(0xFFF59E0B), r * 0.045f, Offset(cx + r * 0.26f, cy - r * 0.26f))
                     }
+                }
+            }
+
+            PhoneAppId.RECORDER -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Mic, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
                 }
             }
 

@@ -313,7 +313,11 @@ fun SettingsAppScreen(
                     Column {
                         Text("Batterie", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "${uiState.batteryLevel}% • Environ 14 h restantes",
+                            text = if (uiState.isCharging) {
+                                "${uiState.batteryLevel}% • En charge secteur"
+                            } else {
+                                "${uiState.batteryLevel}% • Autonomie active"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.device.authenticateWithDeviceBiometrics
 import kotlin.math.roundToInt
 
 @Composable
@@ -92,6 +94,7 @@ fun AppVaultScreen(
     onLock: () -> Unit,
     onUpdatePin: (String) -> Unit,
     onAddSecret: (String, String, String) -> Unit,
+    onBiometricUnlock: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -107,11 +110,13 @@ fun AppVaultScreen(
                 enteredLength = uiState.enteredPin.length,
                 isPinConfigured = uiState.isPinConfigured,
                 setupPinConfirming = uiState.setupPinConfirming,
+                isBiometricReady = uiState.physicalTelemetry.isBiometricReady,
                 errorMessage = uiState.vaultError,
                 shakeTick = uiState.vaultShakeTick,
                 onDigitPress = onDigitPress,
                 onBackspace = onBackspace,
                 onClear = onClear,
+                onBiometricUnlock = onBiometricUnlock,
             )
         } else {
             VaultUnlockedContent(
@@ -130,14 +135,17 @@ private fun VaultPinLockContent(
     enteredLength: Int,
     isPinConfigured: Boolean,
     setupPinConfirming: Boolean,
+    isBiometricReady: Boolean,
     errorMessage: String?,
     shakeTick: Int,
     onDigitPress: (String) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
+    onBiometricUnlock: () -> Unit,
 ) {
+    val context = LocalContext.current
     val shakeOffset = remember { Animatable(0f) }
-    var bioHintVisible by remember { mutableStateOf(false) }
+    var bioHintMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(shakeTick) {
         if (shakeTick > 0) {
@@ -284,7 +292,8 @@ private fun VaultPinLockContent(
                         text = when {
                             !isPinConfigured && setupPinConfirming -> "Étape 2/2 : confirmez votre code"
                             !isPinConfigured -> "Étape 1/2 : choisissez votre code"
-                            bioHintVisible -> "Empreinte non configurée — entrez votre code personnel"
+                            bioHintMessage != null -> bioHintMessage!!
+                            isBiometricReady -> "Entrez votre PIN ou utilisez l'empreinte"
                             else -> stringResource(R.string.vault_default_hint)
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -314,7 +323,7 @@ private fun VaultPinLockContent(
                                 digit = digit,
                                 letters = letters,
                                 onClick = {
-                                    bioHintVisible = false
+                                    bioHintMessage = null
                                     onDigitPress(digit)
                                 },
                             )
@@ -335,7 +344,7 @@ private fun VaultPinLockContent(
                         digit = "0",
                         letters = "+",
                         onClick = {
-                            bioHintVisible = false
+                            bioHintMessage = null
                             onDigitPress("0")
                         },
                     )
@@ -344,13 +353,32 @@ private fun VaultPinLockContent(
             }
 
             IconButton(
-                onClick = { bioHintVisible = true },
-                modifier = Modifier.minimumInteractiveComponentSize(),
+                onClick = {
+                    if (!isPinConfigured) {
+                        bioHintMessage = "Définissez d'abord votre code PIN personnel"
+                    } else if (!isBiometricReady) {
+                        bioHintMessage = "Aucune empreinte enregistrée sur ce téléphone"
+                    } else {
+                        authenticateWithDeviceBiometrics(
+                            context = context,
+                            title = "Coffre-fort OMISSI",
+                            subtitle = "Déverrouiller par empreinte ou reconnaissance faciale",
+                            onSuccess = {
+                                bioHintMessage = null
+                                onBiometricUnlock()
+                            },
+                            onFailure = { err -> bioHintMessage = err },
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("vault_biometric_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Fingerprint,
                     contentDescription = "Empreinte",
-                    tint = Color(0xFFFBBF24).copy(alpha = 0.85f),
+                    tint = Color(0xFFFBBF24).copy(alpha = if (isBiometricReady) 0.95f else 0.55f),
                     modifier = Modifier.size(30.dp),
                 )
             }

@@ -342,6 +342,181 @@ class PhoneViewModelTest {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `hardware bridge populates real telemetry, photo capture, audio memos, virtual stats, torch, and biometrics`() {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val fakeBridge = FakeHardwareBridge()
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            updateChecker = null,
+                            localPinStore = FakePinStore(),
+                            hardwareBridge = fakeBridge,
+                            ioDispatcher = dispatcher,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+
+            // Telemetry loaded from physical bridge
+            assertTrue(vm.uiState.value.physicalTelemetry.isLiveHardware)
+            assertEquals(91, vm.uiState.value.batteryLevel)
+            assertTrue(vm.uiState.value.isCharging)
+            assertEquals(12.0f, vm.uiState.value.ramTotalGb, 0.01f)
+            assertEquals(256.0f, vm.uiState.value.storageTotalGb, 0.01f)
+
+            // Capture real photo & record voice memo
+            val photoFile = vm.createPhotoOutputFile()!!
+            vm.registerCapturedPhotoFile(photoFile, "Photo")
+            val audioFile = vm.createAudioOutputFile("reunion")!!
+            vm.registerAudioRecording(audioFile, "Note Réunion", 42)
+
+            assertEquals(2, vm.uiState.value.virtualStorageStats.totalFilesCount)
+            assertTrue(vm.uiState.value.galleryPhotos.any { it.localPath == photoFile.absolutePath })
+            assertTrue(vm.uiState.value.voiceNotes.any { it.localPath == audioFile.absolutePath && it.durationSec == 42 })
+            assertTrue(vm.uiState.value.files.any { it.isVirtualDeviceFile && it.category == "Audio" })
+
+            // Deleting a virtual file deletes from bridge and updates stats
+            val audioRecordId = vm.uiState.value.voiceNotes.first().id
+            vm.deleteFile(audioRecordId)
+            assertEquals(1, vm.uiState.value.virtualStorageStats.totalFilesCount)
+            assertFalse(vm.uiState.value.voiceNotes.any { it.id == audioRecordId })
+
+            // Torch delegates to hardware bridge
+            vm.toggleFlashlight()
+            assertTrue(vm.uiState.value.isFlashlightOn)
+            assertTrue(fakeBridge.torchEnabled)
+
+            // Biometric unlock works for Vault and Private Space
+            vm.unlockVaultWithBiometrics()
+            assertTrue(vm.uiState.value.isVaultUnlocked)
+            vm.unlockPrivateSpaceWithBiometrics()
+            assertTrue(vm.uiState.value.isPrivateSpaceUnlocked)
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `byte formatting and mime categorization handle common physical file types`() {
+        assertEquals("512 o", com.example.device.formatBytesFr(512L))
+        assertEquals("4 Ko", com.example.device.formatBytesFr(4096L))
+        assertEquals("Images", com.example.device.categorizeMimeType("image/png", "photo.png"))
+        assertEquals("Audio", com.example.device.categorizeMimeType("audio/mp4", "memo.m4a"))
+        assertEquals("Documents", com.example.device.categorizeMimeType("application/pdf", "facture.pdf"))
+        assertEquals("Installations", com.example.device.categorizeMimeType(null, "omissi.apk"))
+    }
+}
+
+private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {
+    private val records = mutableListOf<com.example.device.VirtualFileRecord>()
+    var torchEnabled: Boolean = false
+
+    override fun readPhysicalTelemetry() = com.example.device.PhysicalDeviceTelemetry(
+        ramTotalGb = 12.0f,
+        ramUsedMb = 4100,
+        ramAvailableMb = 8188,
+        physicalStorageTotalGb = 256.0f,
+        physicalStorageUsedGb = 64.0f,
+        physicalStorageFreeGb = 192.0f,
+        appCacheBytes = 24L * 1024L * 1024L,
+        appCacheMb = 24,
+        batteryLevel = 91,
+        isCharging = true,
+        hasWifi = true,
+        hasCellular = true,
+        networkLabel = "Wi-Fi connecté",
+        signalBars = 4,
+        hasCamera = true,
+        hasMicrophone = true,
+        hasFlashlight = true,
+        isBiometricReady = true,
+        isLiveHardware = true,
+    )
+
+    override fun setTorchEnabled(enabled: Boolean): Boolean {
+        torchEnabled = enabled
+        return true
+    }
+
+    override fun clearAppCache(): Long = 16L * 1024L * 1024L
+
+    override fun loadVirtualFiles(): List<com.example.device.VirtualFileRecord> = records.toList()
+
+    override fun computeVirtualStorageStats(files: List<com.example.device.VirtualFileRecord>) =
+        com.example.device.VirtualStorageStats(
+            totalFilesCount = files.size,
+            totalUsedBytes = files.sumOf { it.sizeBytes },
+            photosBytes = files.filter { it.category == "Images" }.sumOf { it.sizeBytes },
+            audioBytes = files.filter { it.category == "Audio" }.sumOf { it.sizeBytes },
+            docsBytes = files.filter { it.category == "Documents" }.sumOf { it.sizeBytes },
+        )
+
+    override fun importFromUri(uri: android.net.Uri): Result<com.example.device.VirtualFileRecord> {
+        val rec = com.example.device.VirtualFileRecord(
+            id = "imp_${records.size + 1}",
+            name = uri.lastPathSegment ?: "document.pdf",
+            category = "Documents",
+            sizeBytes = 2048L,
+            sizeLabel = "2 Ko",
+            dateLabel = "Maintenant",
+            localPath = "/tmp/imp_${records.size + 1}",
+            mimeType = "application/pdf",
+        )
+        records.add(0, rec)
+        return Result.success(rec)
+    }
+
+    override fun createPhotoOutputFile(): java.io.File = java.io.File("/tmp/omissi_test_photo.jpg")
+
+    override fun registerCapturedPhoto(file: java.io.File, modeLabel: String): com.example.device.VirtualFileRecord {
+        val rec = com.example.device.VirtualFileRecord(
+            id = "photo_${records.size + 1}",
+            name = "Photo_${modeLabel}.jpg",
+            category = "Images",
+            sizeBytes = 4096L,
+            sizeLabel = "4 Ko",
+            dateLabel = "Maintenant",
+            localPath = file.absolutePath,
+            mimeType = "image/jpeg",
+        )
+        records.add(0, rec)
+        return rec
+    }
+
+    override fun createAudioOutputFile(prefix: String): java.io.File = java.io.File("/tmp/${prefix}_test.m4a")
+
+    override fun registerAudioRecording(file: java.io.File, title: String, durationSec: Int): com.example.device.VirtualFileRecord {
+        val rec = com.example.device.VirtualFileRecord(
+            id = "audio_${records.size + 1}",
+            name = "$title.m4a",
+            category = "Audio",
+            sizeBytes = 8192L,
+            sizeLabel = "8 Ko",
+            dateLabel = "Maintenant",
+            localPath = file.absolutePath,
+            mimeType = "audio/mp4",
+            durationSec = durationSec,
+        )
+        records.add(0, rec)
+        return rec
+    }
+
+    override fun deleteVirtualFile(localPath: String): Boolean {
+        return records.removeAll { it.localPath == localPath }
+    }
+
+    override fun exportVirtualFile(localPath: String, destUri: android.net.Uri) = Result.success(Unit)
 }
 
 private class FakePinStore : com.example.ui.phone.LocalPinStore {

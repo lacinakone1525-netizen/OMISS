@@ -45,4 +45,8 @@
     <string name="auth_feature_vault_desc">Retrouvez votre code PIN et vos secrets chiffrés sur votre compte.</string>
     <string name="auth_feature_isolation_title">Compte strictement isolé</string>
     <string name="auth_feature_isolation_desc">Seul votre compte Google authentifié accède à votre espace OMISSI.</string>
+    <string name="permission_camera_title">Accès Caméra requis</string>
+    <string name="permission_camera_desc">Autorisez la caméra pour prendre de vraies photos et utiliser le viseur HDR OMISSI.</string>
+    <string name="permission_mic_title">Accès Microphone requis</string>
+    <string name="permission_mic_desc">Autorisez le microphone pour enregistrer des mémos vocaux et dicter du texte.</string>
 </resources>

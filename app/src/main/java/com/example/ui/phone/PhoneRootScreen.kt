@@ -130,6 +130,7 @@ fun PhoneRootScreen(
                             onPrivateSpaceBackspace = viewModel::backspacePrivateSpacePin,
                             onPrivateSpaceClear = viewModel::clearPrivateSpacePin,
                             onLockPrivateSpace = viewModel::lockPrivateSpace,
+                            onPrivateSpaceBiometricUnlock = viewModel::unlockPrivateSpaceWithBiometrics,
                         )
 
                         PhoneAppId.VAULT -> AppVaultScreen(
@@ -140,6 +141,7 @@ fun PhoneRootScreen(
                             onLock = viewModel::lockVault,
                             onUpdatePin = viewModel::updateVaultPin,
                             onAddSecret = viewModel::addVaultSecret,
+                            onBiometricUnlock = viewModel::unlockVaultWithBiometrics,
                         )
 
                         PhoneAppId.MESSAGES -> MessagesAppScreen(
@@ -161,12 +163,27 @@ fun PhoneRootScreen(
                             uiState = uiState,
                             onOpenPhoto = viewModel::openPhoto,
                             onClosePhoto = viewModel::closePhoto,
+                            onImportPhotos = viewModel::importPhysicalUris,
+                            onDeletePhoto = viewModel::deleteFile,
+                            onExportPhoto = viewModel::exportVirtualFile,
                         )
 
                         PhoneAppId.CAMERA -> CameraAppScreen(
                             latestPhoto = uiState.galleryPhotos.firstOrNull(),
-                            onCapture = viewModel::capturePhoto,
+                            onCreatePhotoFile = viewModel::createPhotoOutputFile,
+                            onPhotoCaptured = viewModel::registerCapturedPhotoFile,
+                            onFallbackCapture = viewModel::capturePhoto,
+                            onImportFromPhone = viewModel::importPhysicalUris,
                             onOpenGallery = { viewModel.openApp(PhoneAppId.GALLERY) },
+                        )
+
+                        PhoneAppId.RECORDER -> VoiceStudioScreen(
+                            uiState = uiState,
+                            onCreateAudioFile = viewModel::createAudioOutputFile,
+                            onSaveAudioRecording = viewModel::registerAudioRecording,
+                            onDeleteVoiceNote = viewModel::deleteFile,
+                            onExportVoiceNote = viewModel::exportVirtualFile,
+                            onSaveDictationAsNote = viewModel::addNote,
                         )
 
                         PhoneAppId.MUSIC -> MusicAppScreen(
@@ -184,6 +201,11 @@ fun PhoneRootScreen(
                             onCleanCache = viewModel::cleanStorageCache,
                             onDeleteFile = viewModel::deleteFile,
                             onAddFile = viewModel::addFile,
+                            onImportPhysicalUris = viewModel::importPhysicalUris,
+                            onExportFile = viewModel::exportVirtualFile,
+                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
+                            onOpenCamera = { viewModel.openApp(PhoneAppId.CAMERA) },
+                            onOpenRecorder = { viewModel.openApp(PhoneAppId.RECORDER) },
                             onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
                         )
 
@@ -220,6 +242,11 @@ fun PhoneRootScreen(
                             onOptimizeMemory = viewModel::optimizeMemory,
                             onCleanCache = viewModel::cleanStorageCache,
                             onStopProcess = viewModel::stopMemoryProcess,
+                            onRefreshTelemetry = viewModel::refreshHardwareAndVirtualStorage,
+                            onImportPhysicalUris = viewModel::importPhysicalUris,
+                            onOpenFilesApp = { viewModel.openApp(PhoneAppId.FILES) },
+                            onOpenCameraApp = { viewModel.openApp(PhoneAppId.CAMERA) },
+                            onOpenVoiceApp = { viewModel.openApp(PhoneAppId.RECORDER) },
                             onToggleCloudProvider = viewModel::toggleCloudProvider,
                             onOpenCloudProvider = viewModel::openCloudPortal,
                             onDismissCloudError = viewModel::dismissCloudError,

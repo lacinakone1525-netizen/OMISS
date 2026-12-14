@@ -25,6 +25,7 @@ import com.example.cloud.OmissiCloudRepository
 import com.example.cloud.attemptAutoSignIn
 import com.example.cloud.authStateFlow
 import com.example.cloud.signOutUser
+import com.example.device.AndroidDeviceHardwareBridge
 import com.example.ui.phone.PhoneRootScreen
 import com.example.ui.phone.PhoneViewModel
 import com.example.ui.phone.SharedPreferencesPinStore
@@ -81,6 +82,7 @@ private fun OmissiAppContent() {
                     }
                     PhoneViewModel(
                         localPinStore = SharedPreferencesPinStore(app, scopeKey = "local"),
+                        hardwareBridge = AndroidDeviceHardwareBridge(app),
                     )
                 }
             },
@@ -132,6 +134,7 @@ private fun OmissiAppContent() {
                             currentUserEmail = user.email,
                             currentUserDisplayName = user.displayName,
                             localPinStore = SharedPreferencesPinStore(app, scopeKey = "user_${user.uid}"),
+                            hardwareBridge = AndroidDeviceHardwareBridge(app),
                         )
                     }
                 },

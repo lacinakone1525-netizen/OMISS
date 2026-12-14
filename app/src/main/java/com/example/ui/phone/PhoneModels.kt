@@ -12,6 +12,7 @@ enum class PhoneAppId(
     GALLERY("Galerie", isDockApp = true),
     VAULT("Coffre-fort", isDockApp = true),
     CAMERA("Caméra"),
+    RECORDER("Studio Vocal"),
     MUSIC("Musique"),
     WEATHER("Météo"),
     NOTES("Notes"),
@@ -79,6 +80,7 @@ data class GalleryPhoto(
     val gradientEnd: Color,
     val accentColor: Color,
     val drawableRes: Int? = null,
+    val localPath: String? = null,
 )
 
 data class CallLogEntry(
@@ -139,6 +141,20 @@ data class FileEntry(
     val category: String,
     val sizeLabel: String,
     val dateLabel: String,
+    val localPath: String? = null,
+    val mimeType: String? = null,
+    val sizeBytes: Long = 0L,
+    val durationSec: Int = 0,
+    val isVirtualDeviceFile: Boolean = false,
+)
+
+data class VoiceNote(
+    val id: String,
+    val title: String,
+    val durationSec: Int,
+    val sizeLabel: String,
+    val dateLabel: String,
+    val localPath: String,
 )
 
 data class TodoTask(
@@ -235,11 +251,15 @@ data class PhoneUiState(
     val musicProgressSec: Int = 48,
     // Contacts
     val contacts: List<ContactPerson> = SamplePhoneData.contacts,
-    // Files
+    // Files & Voice Studio
     val files: List<FileEntry> = SamplePhoneData.files,
+    val voiceNotes: List<VoiceNote> = emptyList(),
     // Tasks
     val tasks: List<TodoTask> = SamplePhoneData.tasks,
-    // Memory & Storage (Mémoire)
+    // Memory & Storage (Mémoire) + Real Hardware & Virtual Storage
+    val physicalTelemetry: com.example.device.PhysicalDeviceTelemetry = com.example.device.PhysicalDeviceTelemetry(),
+    val virtualStorageStats: com.example.device.VirtualStorageStats = com.example.device.VirtualStorageStats(),
+    val virtualStatusMessage: String? = null,
     val ramTotalGb: Float = 8.0f,
     val ramUsedMb: Int = 3840,
     val storageTotalGb: Float = 128.0f,
