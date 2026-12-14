@@ -29,6 +29,7 @@ import com.example.ui.phone.PhoneRootScreen
 import com.example.ui.phone.PhoneViewModel
 import com.example.ui.theme.BasbousaWebTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -63,8 +64,28 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun OmissiAppContent(auth: FirebaseAuth = Firebase.auth) {
+private fun OmissiAppContent() {
     val context = LocalContext.current
+    val isFirebaseReady = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() ||
+            runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
+    }
+    if (!isFirebaseReady) {
+        val localViewModel: PhoneViewModel = viewModel(key = "omissi_local_no_firebase") {
+            PhoneViewModel()
+        }
+        val uiState by localViewModel.uiState.collectAsStateWithLifecycle()
+        BasbousaWebTheme(darkTheme = uiState.isDarkTheme) {
+            PhoneRootScreen(
+                uiState = uiState,
+                viewModel = localViewModel,
+                onSignOut = {},
+            )
+        }
+        return
+    }
+
+    val auth: FirebaseAuth = remember { Firebase.auth }
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)

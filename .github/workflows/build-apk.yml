@@ -39,8 +39,7 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Fichier app/google-services.json manquant. Ajoutez app/google-services.json dans votre dépôt privé GitHub (ou dans Settings > Secrets > Actions > GOOGLE_SERVICES_JSON)."
-            exit 1
+            echo "::warning::app/google-services.json absent — compilation en mode autonome local (ajoutez le secret GOOGLE_SERVICES_JSON pour activer la sync Firebase Cloud)."
           fi
 
       - name: Prepare signing keystore
