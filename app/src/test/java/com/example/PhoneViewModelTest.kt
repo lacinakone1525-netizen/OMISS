@@ -245,6 +245,59 @@ class PhoneViewModelTest {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `update checker detects newer build, reports up to date on equal build, and dismisses banner`() {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val remoteAvailable = com.example.update.AppUpdateInfo(
+                versionCode = 5,
+                versionName = "1.0.5",
+                apkUrl = "https://example.com/OMISSI.apk",
+                releaseUrl = "https://example.com/release",
+                notes = "Nouvelle version",
+            )
+            var nextResult: Result<com.example.update.AppUpdateInfo?> = Result.success(remoteAvailable)
+            val fakeChecker = object : com.example.update.AppUpdateChecker {
+                override suspend fun fetchLatestUpdate(): Result<com.example.update.AppUpdateInfo?> = nextResult
+            }
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            updateChecker = fakeChecker,
+                            installedVersionCode = 2,
+                            installedVersionName = "1.0.2",
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+
+            assertEquals("v1.0.2 (build 2)", vm.uiState.value.appVersionLabel)
+            assertEquals(
+                com.example.update.AppUpdateStatus.UpdateAvailable(remoteAvailable),
+                vm.uiState.value.appUpdateStatus,
+            )
+            assertFalse(vm.uiState.value.updateBannerDismissed)
+
+            vm.dismissUpdateBanner()
+            assertTrue(vm.uiState.value.updateBannerDismissed)
+
+            // When remote version equals installed version, manual check transitions to UpToDate
+            nextResult = Result.success(remoteAvailable.copy(versionCode = 2, versionName = "1.0.2"))
+            vm.checkForAppUpdates(silent = false)
+            assertEquals(com.example.update.AppUpdateStatus.UpToDate, vm.uiState.value.appUpdateStatus)
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
 }
 
 private class FakeCloudSync(

@@ -59,7 +59,10 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" --stacktrace
+        run: |
+          VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_NAME="1.0.${VERSION_CODE}"
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -PomissiVersionCode="$VERSION_CODE" -PomissiVersionName="$VERSION_NAME" -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -67,14 +70,26 @@ jobs:
           name: OMISSI-APK
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Publish direct APK download on GitHub Releases
+      - name: Publish direct APK download and update manifest on GitHub Releases
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_NAME="1.0.${VERSION_CODE}"
+          REPO="${GITHUB_REPOSITORY}"
           cp app/build/outputs/apk/debug/app-debug.apk OMISSI.apk
+          cat > version.json <<EOF
+          {
+            "versionCode": ${VERSION_CODE},
+            "versionName": "${VERSION_NAME}",
+            "apkUrl": "https://github.com/${REPO}/releases/download/latest-apk/OMISSI.apk",
+            "releaseUrl": "https://github.com/${REPO}/releases/tag/latest-apk",
+            "notes": "Version ${VERSION_NAME} (build ${VERSION_CODE}) prête pour OMISSI."
+          }
+          EOF
           if gh release view latest-apk >/dev/null 2>&1; then
-            gh release upload latest-apk OMISSI.apk --clobber
+            gh release upload latest-apk OMISSI.apk version.json --clobber
           else
-            gh release create latest-apk OMISSI.apk --title "OMISSI APK" --notes "Fichier APK prêt à installer sur Android / Honor"
+            gh release create latest-apk OMISSI.apk version.json --title "OMISSI APK" --notes "Fichier APK prêt à installer sur Android / Honor"
           fi

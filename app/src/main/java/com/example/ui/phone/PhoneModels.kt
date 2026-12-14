@@ -257,6 +257,10 @@ data class PhoneUiState(
     val webLaunchUrl: String = "https://funny-basbousa-07e6fd.netlify.app/",
     val webLaunchTitle: String = "OMISSI Web",
     val webPortalMode: Boolean = false,
+    // In-App Update Status
+    val appVersionLabel: String = "v1.0 (build 1)",
+    val appUpdateStatus: com.example.update.AppUpdateStatus = com.example.update.AppUpdateStatus.Idle,
+    val updateBannerDismissed: Boolean = false,
 )
 
 object SamplePhoneData {

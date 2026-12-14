@@ -1,5 +1,9 @@
 package com.example.ui.phone
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -13,16 +17,38 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.example.ui.web.WebAppScreen
+import com.example.update.AppUpdateStatus
 
 @Composable
 fun PhoneRootScreen(
@@ -184,6 +210,7 @@ fun PhoneRootScreen(
                             onBrightnessChange = viewModel::setBrightness,
                             onSelectSpace = viewModel::selectSpace,
                             onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
+                            onCheckForUpdates = { viewModel.checkForAppUpdates(silent = false) },
                             onSignOut = onSignOut,
                         )
 
@@ -222,6 +249,65 @@ fun PhoneRootScreen(
                             isPortalMode = uiState.webPortalMode,
                             onExitToMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
                         )
+                    }
+                }
+
+                val updateAvailable = uiState.appUpdateStatus as? AppUpdateStatus.UpdateAvailable
+                if (updateAvailable != null && !uiState.updateBannerDismissed && uiState.activeApp == null) {
+                    val context = LocalContext.current
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xEE181A2C),
+                        border = BorderStroke(1.dp, Color(0x99F59E0B)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Mise à jour OMISSI ${updateAvailable.info.versionName}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateAvailable.info.apkUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(context, "Aucun navigateur disponible", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("home_update_banner_button"),
+                            ) {
+                                Text("Mettre à jour", color = Color(0xFFFBBF24))
+                            }
+                            IconButton(
+                                onClick = viewModel::dismissUpdateBanner,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Fermer",
+                                    tint = Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
 

@@ -1,5 +1,10 @@
 package com.example.ui.phone
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +40,9 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
@@ -70,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +85,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.update.AppUpdateStatus
+import com.example.update.GitHubReleaseUpdateChecker
 
 @Composable
 fun SettingsAppScreen(
@@ -87,6 +97,7 @@ fun SettingsAppScreen(
     onBrightnessChange: (Float) -> Unit,
     onSelectSpace: (PhoneSpace) -> Unit,
     onOpenMemory: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
     onSignOut: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -355,6 +366,125 @@ fun SettingsAppScreen(
                 }
             }
 
+            val context = LocalContext.current
+            val updateStatus = uiState.appUpdateStatus
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                ),
+                border = if (updateStatus is AppUpdateStatus.UpdateAvailable) {
+                    BorderStroke(1.dp, Color(0xFFF59E0B))
+                } else null,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = if (updateStatus is AppUpdateStatus.UpdateAvailable) Color(0xFFF59E0B) else Color(0xFF38BDF8),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Mises à jour & Partage", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Version installée : ${uiState.appVersionLabel}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    val statusText = when (updateStatus) {
+                        AppUpdateStatus.Idle -> "OMISSI Web se met à jour en direct. Vérifiez aussi la dernière version Android."
+                        AppUpdateStatus.Checking -> "Vérification des mises à jour en cours…"
+                        AppUpdateStatus.UpToDate -> "Votre application OMISSI est à jour."
+                        is AppUpdateStatus.UpdateAvailable ->
+                            "Nouvelle version ${updateStatus.info.versionName} disponible !"
+                        is AppUpdateStatus.Error ->
+                            "Vérification indisponible (${updateStatus.message})"
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (updateStatus) {
+                            is AppUpdateStatus.UpdateAvailable -> Color(0xFFFBBF24)
+                            AppUpdateStatus.UpToDate -> Color(0xFF10B981)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+
+                    if (updateStatus is AppUpdateStatus.UpdateAvailable) {
+                        Button(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateStatus.info.apkUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(context, "Aucun navigateur disponible", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_download_update_button"),
+                        ) {
+                            Text("Télécharger la mise à jour (${updateStatus.info.versionName})")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onCheckForUpdates,
+                            enabled = updateStatus !is AppUpdateStatus.Checking,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_check_updates_button"),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Vérifier")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val shareUrl = (updateStatus as? AppUpdateStatus.UpdateAvailable)?.info?.releaseUrl
+                                    ?: GitHubReleaseUpdateChecker.DEFAULT_RELEASE_PAGE_URL
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Installez OMISSI sur Android :\n$shareUrl",
+                                    )
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Partager OMISSI"))
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_share_app_button"),
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Partager OMISSI")
+                        }
+                    }
+                }
+            }
+
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(
@@ -377,7 +507,7 @@ fun SettingsAppScreen(
                             color = MaterialTheme.colorScheme.secondary,
                         )
                         Text(
-                            text = "Android 15 • Interface OMISSI OS",
+                            text = "Android 15 • Interface OMISSI OS • ${uiState.appVersionLabel}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

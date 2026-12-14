@@ -3,7 +3,11 @@ package com.example.ui.phone
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.cloud.OmissiCloudSync
+import com.example.update.AppUpdateChecker
+import com.example.update.AppUpdateStatus
+import com.example.update.GitHubReleaseUpdateChecker
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -25,12 +29,16 @@ class PhoneViewModel(
     private val currentUserId: String? = null,
     private val currentUserEmail: String? = null,
     private val currentUserDisplayName: String? = null,
+    private val updateChecker: AppUpdateChecker? = GitHubReleaseUpdateChecker(),
+    private val installedVersionCode: Int = BuildConfig.VERSION_CODE,
+    private val installedVersionName: String = BuildConfig.VERSION_NAME,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
         PhoneUiState(
             cloudAccountEmail = currentUserEmail,
             cloudSyncActive = cloudRepository != null && !currentUserId.isNullOrBlank(),
+            appVersionLabel = "v$installedVersionName (build $installedVersionCode)",
         ),
     )
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
@@ -45,10 +53,47 @@ class PhoneViewModel(
         startStopwatchTicker()
         startMusicTicker()
         startCloudSync()
+        checkForAppUpdates(silent = true)
     }
 
     fun dismissCloudError() {
         _uiState.update { it.copy(cloudSyncError = null) }
+    }
+
+    fun dismissUpdateBanner() {
+        _uiState.update { it.copy(updateBannerDismissed = true) }
+    }
+
+    fun checkForAppUpdates(silent: Boolean = false) {
+        val checker = updateChecker ?: return
+        if (!silent) {
+            _uiState.update { it.copy(appUpdateStatus = AppUpdateStatus.Checking) }
+        }
+        viewModelScope.launch {
+            val result = checker.fetchLatestUpdate()
+            result.onSuccess { remote ->
+                if (remote != null && remote.versionCode > installedVersionCode) {
+                    _uiState.update {
+                        it.copy(
+                            appUpdateStatus = AppUpdateStatus.UpdateAvailable(remote),
+                            updateBannerDismissed = false,
+                        )
+                    }
+                } else if (!silent) {
+                    _uiState.update { it.copy(appUpdateStatus = AppUpdateStatus.UpToDate) }
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _uiState.update {
+                        it.copy(
+                            appUpdateStatus = AppUpdateStatus.Error(
+                                err.localizedMessage ?: "Vérification impossible hors ligne",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun startCloudSync() {
