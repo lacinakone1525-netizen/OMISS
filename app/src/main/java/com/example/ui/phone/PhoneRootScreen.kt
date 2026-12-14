@@ -1,0 +1,296 @@
+package com.example.ui.phone
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import com.example.ui.web.WebAppScreen
+
+@Composable
+fun PhoneRootScreen(
+    uiState: PhoneUiState,
+    viewModel: PhoneViewModel,
+    onSignOut: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val unreadMessages = uiState.messageThreads.sumOf { it.unreadCount }
+    val isLauncherLightContent = uiState.activeApp == null ||
+        uiState.activeApp == PhoneAppId.VAULT ||
+        uiState.activeApp == PhoneAppId.CALCULATOR ||
+        uiState.activeApp == PhoneAppId.CAMERA ||
+        uiState.activeApp == PhoneAppId.MUSIC ||
+        uiState.activeApp == PhoneAppId.WEATHER ||
+        (uiState.activeApp == PhoneAppId.GALLERY && uiState.selectedPhotoId != null) ||
+        (uiState.activeApp == PhoneAppId.PHONE && uiState.activeCallNumber != null) ||
+        uiState.showRecents ||
+        uiState.isQuickSettingsOpen ||
+        uiState.isDarkTheme
+
+    BackHandler(enabled = uiState.activeApp != null || uiState.showRecents || uiState.isQuickSettingsOpen) {
+        viewModel.handleSystemBack()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            AndroidStatusBar(
+                timeText = uiState.currentTimeText,
+                batteryLevel = uiState.batteryLevel,
+                isWifiEnabled = uiState.isWifiEnabled,
+                isMobileDataEnabled = uiState.isMobileDataEnabled,
+                isDoNotDisturb = uiState.isDoNotDisturb,
+                signalBars = uiState.signalBars,
+                isLightContent = isLauncherLightContent,
+                unreadCount = unreadMessages,
+                activeSpace = uiState.activeSpace,
+                onOpenQuickSettings = viewModel::toggleQuickSettings,
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                AnimatedContent(
+                    targetState = uiState.activeApp,
+                    transitionSpec = {
+                        if (targetState != null) {
+                            (scaleIn(
+                                initialScale = 0.84f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            ) + fadeIn(tween(240))) togetherWith
+                                (scaleOut(targetScale = 0.94f, animationSpec = tween(180)) + fadeOut(tween(180)))
+                        } else {
+                            (scaleIn(initialScale = 1.04f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
+                                (scaleOut(targetScale = 0.86f, animationSpec = tween(200)) + fadeOut(tween(180)))
+                        }
+                    },
+                    label = "phone_app_launch_transition",
+                ) { activeApp ->
+                    when (activeApp) {
+                        null -> LauncherHomeScreen(
+                            uiState = uiState,
+                            onAppClick = viewModel::openApp,
+                            onSearchQueryChange = viewModel::updateSearchQuery,
+                            onToggleMusicPlay = viewModel::toggleMusicPlay,
+                            onNextTrack = viewModel::nextTrack,
+                            onSelectSpace = viewModel::selectSpace,
+                            onToggleWorkProfilePaused = viewModel::toggleWorkProfilePaused,
+                            onPrivateSpaceDigit = viewModel::enterPrivateSpaceDigit,
+                            onPrivateSpaceBackspace = viewModel::backspacePrivateSpacePin,
+                            onPrivateSpaceClear = viewModel::clearPrivateSpacePin,
+                            onLockPrivateSpace = viewModel::lockPrivateSpace,
+                        )
+
+                        PhoneAppId.VAULT -> AppVaultScreen(
+                            uiState = uiState,
+                            onDigitPress = viewModel::enterVaultDigit,
+                            onBackspace = viewModel::backspaceVaultPin,
+                            onClear = viewModel::clearVaultPin,
+                            onLock = viewModel::lockVault,
+                            onUpdatePin = viewModel::updateVaultPin,
+                            onAddSecret = viewModel::addVaultSecret,
+                        )
+
+                        PhoneAppId.MESSAGES -> MessagesAppScreen(
+                            uiState = uiState,
+                            onOpenThread = viewModel::openThread,
+                            onCloseThread = viewModel::closeThread,
+                            onSendMessage = viewModel::sendMessage,
+                        )
+
+                        PhoneAppId.PHONE -> PhoneAppScreen(
+                            uiState = uiState,
+                            onAppendDigit = viewModel::appendDialDigit,
+                            onBackspace = viewModel::backspaceDialDigit,
+                            onStartCall = viewModel::startCall,
+                            onEndCall = viewModel::endCall,
+                        )
+
+                        PhoneAppId.GALLERY -> GalleryAppScreen(
+                            uiState = uiState,
+                            onOpenPhoto = viewModel::openPhoto,
+                            onClosePhoto = viewModel::closePhoto,
+                        )
+
+                        PhoneAppId.CAMERA -> CameraAppScreen(
+                            latestPhoto = uiState.galleryPhotos.firstOrNull(),
+                            onCapture = viewModel::capturePhoto,
+                            onOpenGallery = { viewModel.openApp(PhoneAppId.GALLERY) },
+                        )
+
+                        PhoneAppId.MUSIC -> MusicAppScreen(
+                            uiState = uiState,
+                            onTogglePlay = viewModel::toggleMusicPlay,
+                            onNext = viewModel::nextTrack,
+                            onPrev = viewModel::prevTrack,
+                            onSeek = viewModel::seekMusic,
+                        )
+
+                        PhoneAppId.WEATHER -> WeatherAppScreen()
+
+                        PhoneAppId.FILES -> FilesAppScreen(
+                            uiState = uiState,
+                            onCleanCache = viewModel::cleanStorageCache,
+                            onDeleteFile = viewModel::deleteFile,
+                            onAddFile = viewModel::addFile,
+                            onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
+                        )
+
+                        PhoneAppId.CONTACTS -> ContactsAppScreen(
+                            uiState = uiState,
+                            onCallContact = { contact -> viewModel.startCall(contact.phone, contact.name) },
+                            onMessageContact = viewModel::openChatWithContact,
+                        )
+
+                        PhoneAppId.CALENDAR -> CalendarAppScreen()
+
+                        PhoneAppId.TASKS -> TasksAppScreen(
+                            uiState = uiState,
+                            onToggleTask = viewModel::toggleTask,
+                            onAddTask = viewModel::addTask,
+                            onDeleteTask = viewModel::deleteTask,
+                        )
+
+                        PhoneAppId.SETTINGS -> SettingsAppScreen(
+                            uiState = uiState,
+                            onToggleWifi = viewModel::toggleWifi,
+                            onToggleBluetooth = viewModel::toggleBluetooth,
+                            onToggleDarkTheme = viewModel::toggleDarkTheme,
+                            onBrightnessChange = viewModel::setBrightness,
+                            onSelectSpace = viewModel::selectSpace,
+                            onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
+                            onSignOut = onSignOut,
+                        )
+
+                        PhoneAppId.MEMORY -> AppMemoryScreen(
+                            uiState = uiState,
+                            onOptimizeMemory = viewModel::optimizeMemory,
+                            onCleanCache = viewModel::cleanStorageCache,
+                            onStopProcess = viewModel::stopMemoryProcess,
+                            onToggleCloudProvider = viewModel::toggleCloudProvider,
+                            onOpenCloudProvider = viewModel::openCloudPortal,
+                            onDismissCloudError = viewModel::dismissCloudError,
+                        )
+
+                        PhoneAppId.CALCULATOR -> CalculatorAppScreen(
+                            uiState = uiState,
+                            onKeyPress = viewModel::onCalcKey,
+                        )
+
+                        PhoneAppId.NOTES -> NotesAppScreen(
+                            uiState = uiState,
+                            onAddNote = viewModel::addNote,
+                            onDeleteNote = viewModel::deleteNote,
+                        )
+
+                        PhoneAppId.CLOCK -> ClockAppScreen(
+                            uiState = uiState,
+                            onToggleAlarm = viewModel::toggleAlarm,
+                            onToggleStopwatch = viewModel::toggleStopwatch,
+                            onResetStopwatch = viewModel::resetStopwatch,
+                        )
+
+                        PhoneAppId.WEB_APP -> WebAppScreen(
+                            includeSystemBarsPadding = false,
+                            initialUrl = uiState.webLaunchUrl,
+                            initialTitle = uiState.webLaunchTitle,
+                            isPortalMode = uiState.webPortalMode,
+                            onExitToMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
+                        )
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = uiState.showRecents,
+                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220)),
+                    exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.94f, animationSpec = tween(160)),
+                ) {
+                    RecentsOverlay(
+                        recentApps = uiState.recentApps,
+                        ramUsedMb = uiState.ramUsedMb,
+                        ramTotalGb = uiState.ramTotalGb,
+                        onSelectApp = viewModel::openApp,
+                        onCloseApp = viewModel::closeRecentApp,
+                        onClearAll = viewModel::clearAllRecents,
+                        onOptimizeMemory = viewModel::optimizeMemory,
+                        onDismiss = { viewModel.toggleRecents() },
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = uiState.isQuickSettingsOpen,
+                    enter = slideInVertically { -it } + fadeIn(tween(180)),
+                    exit = slideOutVertically { -it } + fadeOut(tween(160)),
+                ) {
+                    QuickSettingsShade(
+                        uiState = uiState,
+                        onToggleWifi = viewModel::toggleWifi,
+                        onToggleMobileData = viewModel::toggleMobileData,
+                        onToggleBluetooth = viewModel::toggleBluetooth,
+                        onToggleDarkTheme = viewModel::toggleDarkTheme,
+                        onToggleFlashlight = viewModel::toggleFlashlight,
+                        onToggleDnd = viewModel::toggleDoNotDisturb,
+                        onBrightnessChange = viewModel::setBrightness,
+                        onOpenSettings = { viewModel.openApp(PhoneAppId.SETTINGS) },
+                        onLockScreen = viewModel::lockScreen,
+                        onSelectSpace = viewModel::selectSpace,
+                        onOpenThread = viewModel::openThread,
+                        onDismiss = viewModel::closeQuickSettings,
+                    )
+                }
+            }
+
+            AndroidSystemNavBar(
+                isLightContent = isLauncherLightContent,
+                onBack = { viewModel.handleSystemBack() },
+                onHome = { viewModel.goHome() },
+                onRecents = { viewModel.toggleRecents() },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isScreenLocked,
+            enter = fadeIn(tween(220)),
+            exit = slideOutVertically { -it / 3 } + fadeOut(tween(240)),
+        ) {
+            AndroidLockScreen(
+                uiState = uiState,
+                onUnlock = viewModel::unlockScreen,
+            )
+        }
+
+        val dimAlpha = ((1f - uiState.brightness) * 0.55f).coerceIn(0f, 0.45f)
+        if (dimAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = dimAlpha)),
+            )
+        }
+    }
+}

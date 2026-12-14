@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>OMISSI</title>
+  <meta name="description" content="OMISSI — Interface mobile Android réaliste avec coffre-fort PIN. Conçu par KONE LACINA." />
+  <meta name="theme-color" content="#1E1B2E" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="OMISSI" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="device-stage" class="device-stage">
+    <div id="phone-shell" class="phone-shell" role="application" aria-label="OMISSI">
+      <div class="phone-speaker-notch" aria-hidden="true"></div>
+
+      <!-- Barre d'état Android -->
+      <header class="status-bar" aria-label="Barre d'état">
+        <div class="status-left">
+          <span id="status-clock" class="status-clock">09:41</span>
+          <span id="status-notif-dot" class="status-notif" title="Messages non lus"></span>
+        </div>
+        <div class="status-right">
+          <span class="status-network">5G</span>
+          <svg class="status-svg" viewBox="0 0 16 12" aria-hidden="true">
+            <rect x="1" y="8" width="2.5" height="3" rx="0.8" fill="currentColor" />
+            <rect x="5" y="6" width="2.5" height="5" rx="0.8" fill="currentColor" />
+            <rect x="9" y="3.5" width="2.5" height="7.5" rx="0.8" fill="currentColor" />
+            <rect x="13" y="1" width="2.5" height="10" rx="0.8" fill="currentColor" />
+          </svg>
+          <svg id="status-wifi-icon" class="status-svg" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M12 18.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-4.95-2.55a7 7 0 0 1 9.9 0l1.41-1.41a9 9 0 0 0-12.72 0l1.41 1.41Zm-2.83-2.83a11 11 0 0 1 15.56 0l1.41-1.41a13 13 0 0 0-18.38 0l1.41 1.41Zm-2.83-2.83a15 15 0 0 1 21.22 0l1.41-1.41a17 17 0 0 0-24.04 0l1.41 1.41Z"/>
+          </svg>
+          <span id="status-battery-text" class="status-battery-text">87%</span>
+          <span class="battery-pill" aria-hidden="true"><span class="battery-fill"></span></span>
+        </div>
+      </header>
+
+      <!-- Zone principale -->
+      <main id="screen-viewport" class="screen-viewport"></main>
+
+      <!-- Barre de navigation Android -->
+      <nav class="nav-bar" aria-label="Navigation Android">
+        <button id="nav-back" class="nav-btn" type="button" aria-label="Retour">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5L7 12L16 19Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="nav-home" class="nav-btn" type="button" aria-label="Accueil">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.8" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>
+        </button>
+        <button id="nav-recents" class="nav-btn" type="button" aria-label="Applications récentes">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.6" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes unless explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 100)) &&
+             data.vaultPin is string && data.vaultPin.size() == 4 && data.vaultPin.matches('^[0-9]{4}$') &&
+             data.activeSpace is string && data.activeSpace in ['PERSONAL', 'WORK', 'PRIVATE'] &&
+             data.workProfilePaused is bool &&
+             data.darkTheme is bool &&
+             data.wifiEnabled is bool &&
+             data.bluetoothEnabled is bool &&
+             data.brightness is number && data.brightness >= 0.2 && data.brightness <= 1.0 &&
+             data.ramUsedMb is int && data.ramUsedMb >= 1000 && data.ramUsedMb <= 8192 &&
+             data.storageCacheMb is int && data.storageCacheMb >= 0 && data.storageCacheMb <= 16384 &&
+             data.storageDocsGb is number && data.storageDocsGb >= 0.0 && data.storageDocsGb <= 128.0 &&
+             (!('lastCleanupLabel' in data) || data.lastCleanupLabel == null || (data.lastCleanupLabel is string && data.lastCleanupLabel.size() <= 160)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNote(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() <= 4000 &&
+             data.updatedLabel is string && data.updatedLabel.size() >= 1 && data.updatedLabel.size() <= 60 &&
+             data.tagColorArgb is int &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTask(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.dueLabel is string && data.dueLabel.size() >= 1 && data.dueLabel.size() <= 60 &&
+             data.done is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSecret(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.secretValue is string && data.secretValue.size() >= 1 && data.secretValue.size() <= 500 &&
+             data.updatedLabel is string && data.updatedLabel.size() >= 1 && data.updatedLabel.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.sizeLabel is string && data.sizeLabel.size() >= 1 && data.sizeLabel.size() <= 40 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudProvider(data, providerId) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.providerId is string && data.providerId == providerId &&
+             data.providerId in ['mega', 'google_drive', 'kdrive', 'pcloud', 'filen', 'icedrive', 'box', 'backblaze_b2', 'proton_drive', 'onedrive', 'dropbox'] &&
+             data.enabled is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'vaultPin', 'activeSpace', 'workProfilePaused',
+                         'darkTheme', 'wifiEnabled', 'bluetoothEnabled', 'brightness',
+                         'ramUsedMb', 'storageCacheMb', 'storageDocsGb', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'vaultPin', 'activeSpace', 'workProfilePaused',
+                         'darkTheme', 'wifiEnabled', 'bluetoothEnabled', 'brightness',
+                         'ramUsedMb', 'storageCacheMb', 'storageDocsGb', 'lastCleanupLabel',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'vaultPin', 'activeSpace', 'workProfilePaused',
+                         'darkTheme', 'wifiEnabled', 'bluetoothEnabled', 'brightness',
+                         'ramUsedMb', 'storageCacheMb', 'storageDocsGb', 'lastCleanupLabel',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId);
+
+      match /notes/{noteId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow create: if isOwner(userId) && isValidId(noteId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'content', 'updatedLabel', 'tagColorArgb', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'content', 'updatedLabel', 'tagColorArgb', 'createdAt', 'updatedAt']) &&
+                         isValidNote(incoming());
+        allow update: if isOwner(userId) && isValidId(noteId) &&
+                         isValidNote(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'updatedLabel', 'tagColorArgb', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+
+      match /tasks/{taskId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(taskId);
+        allow create: if isOwner(userId) && isValidId(taskId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'dueLabel', 'done', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'dueLabel', 'done', 'createdAt', 'updatedAt']) &&
+                         isValidTask(incoming());
+        allow update: if isOwner(userId) && isValidId(taskId) &&
+                         isValidTask(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dueLabel', 'done', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(taskId);
+      }
+
+      match /secrets/{secretId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(secretId);
+        allow create: if isOwner(userId) && isValidId(secretId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'secretValue', 'updatedLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'secretValue', 'updatedLabel', 'createdAt', 'updatedAt']) &&
+                         isValidSecret(incoming());
+        allow update: if isOwner(userId) && isValidId(secretId) &&
+                         isValidSecret(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'secretValue', 'updatedLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(secretId);
+      }
+
+      match /files/{fileId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(fileId);
+        allow create: if isOwner(userId) && isValidId(fileId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'category', 'sizeLabel', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'category', 'sizeLabel', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         isValidFile(incoming());
+        allow update: if isOwner(userId) && isValidId(fileId) &&
+                         isValidFile(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'sizeLabel', 'dateLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(fileId);
+      }
+
+      match /cloudProviders/{providerId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(providerId);
+        allow create: if isOwner(userId) && isValidId(providerId) &&
+                         incoming().keys().hasAll(['userId', 'providerId', 'enabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'providerId', 'enabled', 'createdAt', 'updatedAt']) &&
+                         isValidCloudProvider(incoming(), providerId);
+        allow update: if isOwner(userId) && isValidId(providerId) &&
+                         isValidCloudProvider(incoming(), providerId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().providerId == existing().providerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(providerId);
+      }
+    }
+  }
+}

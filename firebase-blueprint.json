@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "OmissiProfile": {
+      "title": "OmissiProfile",
+      "description": "Independent cloud workspace state, space configuration, vault PIN, and memory/storage counters for an authenticated OMISSI user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID owning this OMISSI workspace."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name of the OMISSI workspace owner."
+        },
+        "vaultPin": {
+          "type": "string",
+          "description": "4-digit numeric PIN protecting Vault and Private Space."
+        },
+        "activeSpace": {
+          "type": "string",
+          "enum": ["PERSONAL", "WORK", "PRIVATE"],
+          "description": "Currently selected OMISSI space."
+        },
+        "workProfilePaused": {
+          "type": "boolean",
+          "description": "Whether the Work space is paused."
+        },
+        "darkTheme": {
+          "type": "boolean",
+          "description": "Whether dark mode is enabled."
+        },
+        "wifiEnabled": {
+          "type": "boolean",
+          "description": "Virtual Wi-Fi state."
+        },
+        "bluetoothEnabled": {
+          "type": "boolean",
+          "description": "Virtual Bluetooth state."
+        },
+        "brightness": {
+          "type": "number",
+          "description": "Display brightness factor between 0.2 and 1.0."
+        },
+        "ramUsedMb": {
+          "type": "integer",
+          "description": "Virtual RAM usage in megabytes."
+        },
+        "storageCacheMb": {
+          "type": "integer",
+          "description": "Virtual temporary cache usage in megabytes."
+        },
+        "storageDocsGb": {
+          "type": "number",
+          "description": "Documents storage footprint in gigabytes."
+        },
+        "lastCleanupLabel": {
+          "type": "string",
+          "description": "Optional summary label of the latest memory or cache cleanup."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() at creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on updates."
+        }
+      },
+      "required": [
+        "userId",
+        "vaultPin",
+        "activeSpace",
+        "workProfilePaused",
+        "darkTheme",
+        "wifiEnabled",
+        "bluetoothEnabled",
+        "brightness",
+        "ramUsedMb",
+        "storageCacheMb",
+        "storageDocsGb",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OmissiNote": {
+      "title": "OmissiNote",
+      "description": "Cloud-persisted note in the OMISSI Notes app.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "updatedLabel": { "type": "string" },
+        "tagColorArgb": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "content", "updatedLabel", "tagColorArgb", "createdAt", "updatedAt"]
+    },
+    "OmissiTask": {
+      "title": "OmissiTask",
+      "description": "Cloud-persisted task in the OMISSI Tasks app.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "dueLabel": { "type": "string" },
+        "done": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "dueLabel", "done", "createdAt", "updatedAt"]
+    },
+    "OmissiSecret": {
+      "title": "OmissiSecret",
+      "description": "Cloud-persisted secret stored in OMISSI Coffre-fort.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "secretValue": { "type": "string" },
+        "updatedLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "secretValue", "updatedLabel", "createdAt", "updatedAt"]
+    },
+    "OmissiFile": {
+      "title": "OmissiFile",
+      "description": "Cloud-persisted file entry in OMISSI Fichiers & Stockage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "sizeLabel": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "sizeLabel", "dateLabel", "createdAt", "updatedAt"]
+    },
+    "OmissiCloudProvider": {
+      "title": "OmissiCloudProvider",
+      "description": "User activation state for a verified external free cloud storage provider linked inside OMISSI.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "providerId": {
+          "type": "string",
+          "enum": ["mega", "google_drive", "kdrive", "pcloud", "filen", "icedrive", "box", "backblaze_b2", "proton_drive", "onedrive", "dropbox"]
+        },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "providerId", "enabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/OmissiProfile" },
+      "description": "Root workspace profile and virtual memory/storage configuration for a user."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/OmissiNote" },
+      "description": "User-authored notes synced to OMISSI cloud storage."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/OmissiTask" },
+      "description": "User-authored tasks synced to OMISSI cloud storage."
+    },
+    "/users/{userId}/secrets/{secretId}": {
+      "schema": { "$ref": "#/entities/OmissiSecret" },
+      "description": "Encrypted/protected vault entries owned by the user."
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/OmissiFile" },
+      "description": "User virtual file entries persisted independently of physical device."
+    },
+    "/users/{userId}/cloudProviders/{providerId}": {
+      "schema": { "$ref": "#/entities/OmissiCloudProvider" },
+      "description": "Activation status of reliable external free cloud storage providers in OMISSI."
+    }
+  }
+}

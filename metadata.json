@@ -1,0 +1,6 @@
+{
+  "name": "OMISSI",
+  "description": "OMISSI — Application Android et PWA plein écran conçue par KONE LACINA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

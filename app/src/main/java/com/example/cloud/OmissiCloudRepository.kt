@@ -1,0 +1,506 @@
+package com.example.cloud
+
+import android.content.Context
+import androidx.compose.ui.graphics.toArgb
+import com.example.R
+import com.example.ui.phone.FileEntry
+import com.example.ui.phone.NoteItem
+import com.example.ui.phone.TodoTask
+import com.example.ui.phone.VaultSecret
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+
+class OmissiCloudSyncException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
+class OmissiCloudRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth,
+) : OmissiCloudSync {
+
+    private val workspaceMutex = Mutex()
+    private val seededUsers = mutableSetOf<String>()
+
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id),
+        ),
+    )
+
+    private fun requireUserId(expectedUserId: String? = null): String {
+        val uid = auth.currentUser?.uid
+            ?: throw IllegalStateException("Utilisateur non connecté avec Google.")
+        if (expectedUserId != null) {
+            check(uid == expectedUserId) { "Session modifiée : écriture refusée pour un autre compte." }
+        }
+        return uid
+    }
+
+    private fun isValidDocId(id: String): Boolean =
+        id.length in 1..128 && DOC_ID_REGEX.matches(id)
+
+    private fun contextualError(e: Exception, op: OperationType, path: String): Exception {
+        handleFirestoreError(e, op, path)
+        val root = generateSequence<Throwable>(e) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull() ?: e
+        val detail = root.localizedMessage ?: root.message ?: root.toString()
+        return OmissiCloudSyncException("[${op.value} $path] $detail", e)
+    }
+
+    override fun observeProfile(userId: String): Flow<OmissiProfileDoc?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid"
+        emitAll(
+            db.collection("users").document(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        snapshot.toObject(
+                            OmissiProfileDoc::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw OmissiCloudSyncException(
+                        "[${OperationType.GET.value} $path] ${(firestoreError ?: error).localizedMessage ?: "Lecture profil impossible"}",
+                        error,
+                    )
+                },
+        )
+    }
+
+    override fun observeNotes(userId: String): Flow<List<OmissiNoteDoc>> =
+        observeSubcollection(userId, "notes", OmissiNoteDoc::class.java)
+
+    override fun observeTasks(userId: String): Flow<List<OmissiTaskDoc>> =
+        observeSubcollection(userId, "tasks", OmissiTaskDoc::class.java)
+
+    override fun observeSecrets(userId: String): Flow<List<OmissiSecretDoc>> =
+        observeSubcollection(userId, "secrets", OmissiSecretDoc::class.java)
+
+    override fun observeFiles(userId: String): Flow<List<OmissiFileDoc>> =
+        observeSubcollection(userId, "files", OmissiFileDoc::class.java)
+
+    override fun observeCloudProviders(userId: String): Flow<List<OmissiCloudProviderDoc>> =
+        observeSubcollection(userId, "cloudProviders", OmissiCloudProviderDoc::class.java)
+
+    private fun <T : Any> observeSubcollection(
+        userId: String,
+        subcollection: String,
+        clazz: Class<T>,
+    ): Flow<List<T>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/$subcollection"
+        emitAll(
+            db.collection("users").document(uid).collection(subcollection)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        clazz,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw OmissiCloudSyncException(
+                        "[${OperationType.LIST.value} $path] ${(firestoreError ?: error).localizedMessage ?: "Lecture impossible"}",
+                        error,
+                    )
+                },
+        )
+    }
+
+    override suspend fun ensureInitialWorkspace(
+        userId: String,
+        displayName: String?,
+        initialNotes: List<NoteItem>,
+        initialTasks: List<TodoTask>,
+        initialSecrets: List<VaultSecret>,
+        initialFiles: List<FileEntry>,
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            workspaceMutex.withLock {
+                val userDoc = db.collection("users").document(uid)
+                val snapshot = userDoc.get().await()
+                if (snapshot.exists()) {
+                    seededUsers.add(uid)
+                    return@withLock
+                }
+
+                val batch = db.batch()
+                batch.set(userDoc, defaultProfilePayload(uid, displayName))
+
+                initialNotes.forEach { note ->
+                    if (isValidDocId(note.id)) {
+                        batch.set(
+                            userDoc.collection("notes").document(note.id),
+                            noteCreatePayload(uid, note),
+                        )
+                    }
+                }
+
+                initialTasks.forEach { task ->
+                    if (isValidDocId(task.id)) {
+                        batch.set(
+                            userDoc.collection("tasks").document(task.id),
+                            taskCreatePayload(uid, task),
+                        )
+                    }
+                }
+
+                initialSecrets.forEach { secret ->
+                    if (isValidDocId(secret.id)) {
+                        batch.set(
+                            userDoc.collection("secrets").document(secret.id),
+                            secretCreatePayload(uid, secret),
+                        )
+                    }
+                }
+
+                initialFiles.forEach { file ->
+                    if (isValidDocId(file.id)) {
+                        batch.set(
+                            userDoc.collection("files").document(file.id),
+                            fileCreatePayload(uid, file),
+                        )
+                    }
+                }
+
+                batch.commit().await()
+                seededUsers.add(uid)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.WRITE, path))
+        }
+    }
+
+    override suspend fun updateProfileFields(
+        userId: String,
+        fields: Map<String, Any>,
+    ): Result<Unit> {
+        val path = "users/$userId"
+        var op = OperationType.UPDATE
+        return try {
+            val uid = requireUserId(userId)
+            if (fields.isEmpty()) return Result.success(Unit)
+            val userDoc = db.collection("users").document(uid)
+
+            val createdDocNow = workspaceMutex.withLock {
+                if (uid !in seededUsers) {
+                    val snapshot = userDoc.get().await()
+                    if (!snapshot.exists()) {
+                        op = OperationType.CREATE
+                        val createPayload = defaultProfilePayload(uid, auth.currentUser?.displayName).toMutableMap().apply {
+                            putAll(fields)
+                            put("createdAt", FieldValue.serverTimestamp())
+                            put("updatedAt", FieldValue.serverTimestamp())
+                        }
+                        userDoc.set(createPayload).await()
+                        seededUsers.add(uid)
+                        true
+                    } else {
+                        seededUsers.add(uid)
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+
+            if (!createdDocNow) {
+                val payload = fields.toMutableMap().apply {
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                userDoc.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, op, path))
+        }
+    }
+
+    private fun defaultProfilePayload(uid: String, displayName: String?): Map<String, Any> = buildMap {
+        put("userId", uid)
+        val cleanDisplayName = displayName?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
+        if (cleanDisplayName != null) put("displayName", cleanDisplayName)
+        put("vaultPin", "1234")
+        put("activeSpace", "PERSONAL")
+        put("workProfilePaused", false)
+        put("darkTheme", true)
+        put("wifiEnabled", true)
+        put("bluetoothEnabled", true)
+        put("brightness", 0.88)
+        put("ramUsedMb", 3840L)
+        put("storageCacheMb", 2640L)
+        put("storageDocsGb", 7.0)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    override suspend fun addNote(userId: String, note: NoteItem): Result<Unit> {
+        val path = "users/$userId/notes/${note.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(note.id)) { "Identifiant de note invalide" }
+            db.collection("users").document(uid)
+                .collection("notes").document(note.id)
+                .set(noteCreatePayload(uid, note))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun deleteNote(userId: String, noteId: String): Result<Unit> {
+        val path = "users/$userId/notes/$noteId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(noteId)) { "Identifiant de note invalide" }
+            db.collection("users").document(uid)
+                .collection("notes").document(noteId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.DELETE, path))
+        }
+    }
+
+    override suspend fun addTask(userId: String, task: TodoTask): Result<Unit> {
+        val path = "users/$userId/tasks/${task.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(task.id)) { "Identifiant de tâche invalide" }
+            db.collection("users").document(uid)
+                .collection("tasks").document(task.id)
+                .set(taskCreatePayload(uid, task))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun toggleTask(userId: String, taskId: String, done: Boolean): Result<Unit> {
+        val path = "users/$userId/tasks/$taskId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(taskId)) { "Identifiant de tâche invalide" }
+            db.collection("users").document(uid)
+                .collection("tasks").document(taskId)
+                .update(
+                    mapOf(
+                        "done" to done,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.UPDATE, path))
+        }
+    }
+
+    override suspend fun deleteTask(userId: String, taskId: String): Result<Unit> {
+        val path = "users/$userId/tasks/$taskId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(taskId)) { "Identifiant de tâche invalide" }
+            db.collection("users").document(uid)
+                .collection("tasks").document(taskId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.DELETE, path))
+        }
+    }
+
+    override suspend fun addSecret(userId: String, secret: VaultSecret): Result<Unit> {
+        val path = "users/$userId/secrets/${secret.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(secret.id)) { "Identifiant de secret invalide" }
+            db.collection("users").document(uid)
+                .collection("secrets").document(secret.id)
+                .set(secretCreatePayload(uid, secret))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun addFile(userId: String, file: FileEntry): Result<Unit> {
+        val path = "users/$userId/files/${file.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(file.id)) { "Identifiant de fichier invalide" }
+            db.collection("users").document(uid)
+                .collection("files").document(file.id)
+                .set(fileCreatePayload(uid, file))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun deleteFile(userId: String, fileId: String): Result<Unit> {
+        val path = "users/$userId/files/$fileId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(fileId)) { "Identifiant de fichier invalide" }
+            db.collection("users").document(uid)
+                .collection("files").document(fileId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.DELETE, path))
+        }
+    }
+
+    override suspend fun setCloudProviderEnabled(
+        userId: String,
+        providerId: String,
+        enabled: Boolean,
+    ): Result<Unit> {
+        val path = "users/$userId/cloudProviders/$providerId"
+        var op = OperationType.UPDATE
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(providerId)) { "Identifiant de service cloud invalide" }
+            val docRef = db.collection("users").document(uid)
+                .collection("cloudProviders").document(providerId)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                op = OperationType.CREATE
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "providerId" to providerId,
+                        "enabled" to enabled,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "enabled" to enabled,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, op, path))
+        }
+    }
+
+    private fun noteCreatePayload(uid: String, note: NoteItem): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "title" to note.title.trim().ifBlank { "Nouvelle note" }.take(120),
+        "content" to note.content.take(4000),
+        "updatedLabel" to note.updatedAt.trim().ifBlank { "Aujourd'hui" }.take(60),
+        "tagColorArgb" to note.tagColor.toArgb().toLong(),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    private fun taskCreatePayload(uid: String, task: TodoTask): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "title" to task.title.trim().ifBlank { "Nouvelle tâche" }.take(200),
+        "dueLabel" to task.dueLabel.trim().ifBlank { "Aujourd'hui" }.take(60),
+        "done" to task.done,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    private fun secretCreatePayload(uid: String, secret: VaultSecret): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "title" to secret.title.trim().ifBlank { "Secret" }.take(120),
+        "category" to secret.category.trim().ifBlank { "Personnel" }.take(60),
+        "secretValue" to secret.secretValue.trim().ifBlank { "-" }.take(500),
+        "updatedLabel" to secret.updatedAt.trim().ifBlank { "Aujourd'hui" }.take(60),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    private fun fileCreatePayload(uid: String, file: FileEntry): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "name" to file.name.trim().ifBlank { "fichier.txt" }.take(120),
+        "category" to file.category.trim().ifBlank { "Documents" }.take(60),
+        "sizeLabel" to file.sizeLabel.trim().ifBlank { "1,0 Mo" }.take(40),
+        "dateLabel" to file.dateLabel.trim().ifBlank { "Aujourd'hui" }.take(40),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    private companion object {
+        val DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]+$")
+    }
+}

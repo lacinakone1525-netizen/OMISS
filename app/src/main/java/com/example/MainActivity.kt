@@ -1,0 +1,118 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.cloud.OmissiAuthScreen
+import com.example.cloud.OmissiCloudRepository
+import com.example.cloud.attemptAutoSignIn
+import com.example.cloud.authStateFlow
+import com.example.cloud.signOutUser
+import com.example.ui.phone.PhoneRootScreen
+import com.example.ui.phone.PhoneViewModel
+import com.example.ui.theme.BasbousaWebTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        WindowCompat.getInsetsController(window, window.decorView).systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+
+        setContent {
+            OmissiAppContent()
+        }
+
+        window.decorView.post {
+            hideSystemBarsImmersive()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemBarsImmersive()
+        }
+    }
+
+    private fun hideSystemBarsImmersive() {
+        WindowCompat.getInsetsController(window, window.decorView)
+            .hide(WindowInsetsCompat.Type.systemBars())
+    }
+}
+
+@Composable
+private fun OmissiAppContent(auth: FirebaseAuth = Firebase.auth) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+
+    val user = currentUser
+    if (user == null) {
+        LaunchedEffect(Unit) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {},
+                onUnauthenticated = {},
+                scope = scope,
+            )
+        }
+        BasbousaWebTheme(darkTheme = true) {
+            OmissiAuthScreen(onAuthSuccess = {})
+        }
+    } else {
+        key(user.uid) {
+            val phoneViewModel: PhoneViewModel = viewModel(
+                key = user.uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY]) {
+                            "APPLICATION_KEY missing from CreationExtras"
+                        }
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        PhoneViewModel(
+                            cloudRepository = OmissiCloudRepository(db, auth),
+                            currentUserId = user.uid,
+                            currentUserEmail = user.email,
+                            currentUserDisplayName = user.displayName,
+                        )
+                    }
+                },
+            )
+            val uiState by phoneViewModel.uiState.collectAsStateWithLifecycle()
+            BasbousaWebTheme(darkTheme = uiState.isDarkTheme) {
+                PhoneRootScreen(
+                    uiState = uiState,
+                    viewModel = phoneViewModel,
+                    onSignOut = {
+                        signOutUser(credentialManager = credentialManager, scope = scope)
+                    },
+                )
+            }
+        }
+    }
+}

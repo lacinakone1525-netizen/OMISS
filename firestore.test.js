@@ -1,0 +1,327 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice123";
+const BOB_UID = "bob456";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function validProfilePayload(uid, created) {
+  return {
+    userId: uid,
+    displayName: "KONE LACINA",
+    vaultPin: "1234",
+    activeSpace: "PERSONAL",
+    workProfilePaused: false,
+    darkTheme: true,
+    wifiEnabled: true,
+    bluetoothEnabled: true,
+    brightness: 0.88,
+    ramUsedMb: 3840,
+    storageCacheMb: 2640,
+    storageDocsGb: 7.0,
+    createdAt: created,
+    updatedAt: created,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user: denied access to workspace profile and subcollections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, now))
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("notes").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("tasks").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("secrets").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("files").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("cloudProviders").get()
+  );
+});
+
+test("Authenticated owner: valid workspace profile create and partial update succeed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const profileRef = aliceDb.collection("users").doc(ALICE_UID);
+
+  await assertSucceeds(profileRef.set(validProfilePayload(ALICE_UID, created)));
+
+  await assertSucceeds(
+    profileRef.update({
+      activeSpace: "WORK",
+      ramUsedMb: 2100,
+      storageCacheMb: 48,
+      lastCleanupLabel: "Mémoire optimisée",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Also test creating a profile without optional displayName (matching Kotlin when displayName is null)
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const bobProfile = validProfilePayload(BOB_UID, created);
+  delete bobProfile.displayName;
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(bobProfile));
+
+  // Reject immutable createdAt or userId change
+  await assertFails(
+    profileRef.update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    profileRef.update({
+      userId: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject invalid PIN, invalid space, ghost field, future timestamp
+  await assertFails(
+    profileRef.update({
+      vaultPin: "abc",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    profileRef.update({
+      activeSpace: "UNKNOWN",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    profileRef.update({
+      isAdmin: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    profileRef.update({
+      ramUsedMb: 2000,
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+});
+
+test("Authenticated owner: notes, tasks, secrets, files, and cloudProviders CRUD and list queries succeed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const userDoc = aliceDb.collection("users").doc(ALICE_UID);
+
+  // Notes (no @DocumentId `id` field)
+  const noteRef = userDoc.collection("notes").doc("note_1");
+  await assertSucceeds(
+    noteRef.set({
+      userId: ALICE_UID,
+      title: "Feuille de route",
+      content: "Sync cloud OMISSI",
+      updatedLabel: "Aujourd'hui, 09:30",
+      tagColorArgb: 0xfff59e0b,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(userDoc.collection("notes").get());
+  await assertSucceeds(noteRef.delete());
+
+  // Reject note payload containing forbidden @DocumentId `id` field
+  await assertFails(
+    userDoc.collection("notes").doc("note_bad").set({
+      id: "note_bad",
+      userId: ALICE_UID,
+      title: "Bad note",
+      content: "Should fail",
+      updatedLabel: "Maintenant",
+      tagColorArgb: 0xfff59e0b,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Tasks
+  const taskRef = userDoc.collection("tasks").doc("tk_1");
+  await assertSucceeds(
+    taskRef.set({
+      userId: ALICE_UID,
+      title: "Tester sync Firestore",
+      dueLabel: "Aujourd'hui",
+      done: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    taskRef.update({
+      done: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(userDoc.collection("tasks").get());
+
+  // Secrets
+  const secretRef = userDoc.collection("secrets").doc("vs_1");
+  await assertSucceeds(
+    secretRef.set({
+      userId: ALICE_UID,
+      title: "Clé Cloud",
+      category: "Sécurité",
+      secretValue: "K9X4-M2PL",
+      updatedLabel: "Aujourd'hui",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(userDoc.collection("secrets").get());
+
+  // Files
+  const fileRef = userDoc.collection("files").doc("f_1");
+  await assertSucceeds(
+    fileRef.set({
+      userId: ALICE_UID,
+      name: "omissi-backup.json",
+      category: "Documents",
+      sizeLabel: "42 Ko",
+      dateLabel: "Aujourd'hui",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(userDoc.collection("files").get());
+  await assertSucceeds(fileRef.delete());
+
+  // Cloud Providers (verified allowlist)
+  const megaRef = userDoc.collection("cloudProviders").doc("mega");
+  await assertSucceeds(
+    megaRef.set({
+      userId: ALICE_UID,
+      providerId: "mega",
+      enabled: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    megaRef.update({
+      enabled: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(userDoc.collection("cloudProviders").get());
+
+  // Reject unapproved providerId, mismatched providerId, or immutable createdAt mutation
+  await assertFails(
+    userDoc.collection("cloudProviders").doc("terabox").set({
+      userId: ALICE_UID,
+      providerId: "terabox",
+      enabled: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    userDoc.collection("cloudProviders").doc("google_drive").set({
+      userId: ALICE_UID,
+      providerId: "mega",
+      enabled: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    megaRef.update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Cross-user isolation: Bob cannot read, list, or mutate Alice's workspace or subcollections", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    const created = new Date(Date.now() - 10000);
+    const aliceDoc = db.collection("users").doc(ALICE_UID);
+    await aliceDoc.set(validProfilePayload(ALICE_UID, created));
+    await aliceDoc.collection("notes").doc("n_alice").set({
+      userId: ALICE_UID,
+      title: "Note privée",
+      content: "Confidentiel",
+      updatedLabel: "Hier",
+      tagColorArgb: 0xfff59e0b,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await aliceDoc.collection("secrets").doc("s_alice").set({
+      userId: ALICE_UID,
+      title: "PIN",
+      category: "Personnel",
+      secretValue: "Secret",
+      updatedLabel: "Hier",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await aliceDoc.collection("cloudProviders").doc("mega").set({
+      userId: ALICE_UID,
+      providerId: "mega",
+      enabled: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceFromBob = bobDb.collection("users").doc(ALICE_UID);
+
+  await assertFails(aliceFromBob.get());
+  await assertFails(aliceFromBob.update({ vaultPin: "9999", updatedAt: new Date(Date.now() - 1000) }));
+  await assertFails(aliceFromBob.collection("notes").get());
+  await assertFails(aliceFromBob.collection("notes").doc("n_alice").get());
+  await assertFails(aliceFromBob.collection("secrets").get());
+  await assertFails(aliceFromBob.collection("secrets").doc("s_alice").delete());
+  await assertFails(aliceFromBob.collection("cloudProviders").get());
+  await assertFails(aliceFromBob.collection("cloudProviders").doc("mega").update({ enabled: false, updatedAt: new Date(Date.now() - 1000) }));
+});

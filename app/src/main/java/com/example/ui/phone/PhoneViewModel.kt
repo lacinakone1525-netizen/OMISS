@@ -1,0 +1,1071 @@
+package com.example.ui.phone
+
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.cloud.OmissiCloudSync
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class PhoneViewModel(
+    private val cloudRepository: OmissiCloudSync? = null,
+    private val currentUserId: String? = null,
+    private val currentUserEmail: String? = null,
+    private val currentUserDisplayName: String? = null,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        PhoneUiState(
+            cloudAccountEmail = currentUserEmail,
+            cloudSyncActive = cloudRepository != null && !currentUserId.isNullOrBlank(),
+        ),
+    )
+    val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
+
+    private val timeFormat = SimpleDateFormat("HH:mm", Locale.FRANCE)
+    private val secondsFormat = SimpleDateFormat("ss", Locale.FRANCE)
+    private val dateFormat = SimpleDateFormat("EEEE d MMM", Locale.FRANCE)
+    private var workspaceSeedJob: Job? = null
+
+    init {
+        startLiveClock()
+        startStopwatchTicker()
+        startMusicTicker()
+        startCloudSync()
+    }
+
+    fun dismissCloudError() {
+        _uiState.update { it.copy(cloudSyncError = null) }
+    }
+
+    private fun startCloudSync() {
+        val repo = cloudRepository ?: return
+        val uid = currentUserId?.takeIf { it.isNotBlank() } ?: return
+
+        workspaceSeedJob = viewModelScope.launch {
+            val seedResult = repo.ensureInitialWorkspace(
+                userId = uid,
+                displayName = currentUserDisplayName,
+                initialNotes = SamplePhoneData.notes,
+                initialTasks = SamplePhoneData.tasks,
+                initialSecrets = SamplePhoneData.vaultSecrets,
+                initialFiles = SamplePhoneData.files,
+            )
+            seedResult.onSuccess {
+                _uiState.update { it.copy(cloudSyncError = null) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(cloudSyncError = err.localizedMessage ?: "Synchronisation cloud indisponible")
+                }
+            }
+        }
+
+        repo.observeProfile(uid)
+            .onEach { profile ->
+                if (profile != null) {
+                    val space = enumValues<PhoneSpace>().firstOrNull { it.name == profile.activeSpace }
+                        ?: PhoneSpace.PERSONAL
+                    _uiState.update { state ->
+                        state.copy(
+                            vaultPin = profile.vaultPin.takeIf { it.length == 4 && it.all(Char::isDigit) } ?: state.vaultPin,
+                            activeSpace = space,
+                            isWorkProfilePaused = profile.workProfilePaused,
+                            isDarkTheme = profile.darkTheme,
+                            isWifiEnabled = profile.wifiEnabled,
+                            isBluetoothEnabled = profile.bluetoothEnabled,
+                            brightness = profile.brightness.toFloat().coerceIn(0.2f, 1.0f),
+                            ramUsedMb = profile.ramUsedMb.toInt().coerceIn(1000, 8192),
+                            storageCacheMb = profile.storageCacheMb.toInt().coerceIn(0, 16384),
+                            storageDocsGb = profile.storageDocsGb.toFloat().coerceIn(0f, 128f),
+                            lastMemoryCleanupLabel = profile.lastCleanupLabel ?: state.lastMemoryCleanupLabel,
+                            cloudSyncActive = true,
+                            cloudSyncError = null,
+                        )
+                    }
+                }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeNotes(uid)
+            .onEach { docs ->
+                val mapped = docs
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .map { doc ->
+                        NoteItem(
+                            id = doc.id,
+                            title = doc.title,
+                            content = doc.content,
+                            updatedAt = doc.updatedLabel,
+                            tagColor = Color(doc.tagColorArgb.toInt()),
+                        )
+                    }
+                _uiState.update { it.copy(notes = mapped) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeTasks(uid)
+            .onEach { docs ->
+                val mapped = docs
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .map { doc ->
+                        TodoTask(
+                            id = doc.id,
+                            title = doc.title,
+                            dueLabel = doc.dueLabel,
+                            done = doc.done,
+                        )
+                    }
+                _uiState.update { it.copy(tasks = mapped) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeSecrets(uid)
+            .onEach { docs ->
+                val mapped = docs
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .map { doc ->
+                        VaultSecret(
+                            id = doc.id,
+                            title = doc.title,
+                            category = doc.category,
+                            secretValue = doc.secretValue,
+                            updatedAt = doc.updatedLabel,
+                        )
+                    }
+                _uiState.update { it.copy(vaultSecrets = mapped) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeFiles(uid)
+            .onEach { docs ->
+                val mapped = docs
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .map { doc ->
+                        FileEntry(
+                            id = doc.id,
+                            name = doc.name,
+                            category = doc.category,
+                            sizeLabel = doc.sizeLabel,
+                            dateLabel = doc.dateLabel,
+                        )
+                    }
+                _uiState.update { it.copy(files = mapped) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeCloudProviders(uid)
+            .onEach { docs ->
+                val enabledIds = docs.filter { it.enabled }.map { it.providerId }.toSet()
+                _uiState.update { it.copy(activeCloudProviderIds = enabledIds) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+    }
+
+    private fun handleCloudFlowError(error: Throwable) {
+        if (error !is com.example.cloud.OmissiCloudSyncException) {
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+        }
+        val message = error.localizedMessage
+            ?: generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()?.localizedMessage
+            ?: "Erreur de synchronisation cloud"
+        _uiState.update {
+            it.copy(cloudSyncError = message)
+        }
+    }
+
+    private fun launchCloudWrite(block: suspend (OmissiCloudSync, String) -> Result<Unit>) {
+        val repo = cloudRepository ?: return
+        val uid = currentUserId?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            workspaceSeedJob?.join()
+            val result = block(repo, uid)
+            result.onSuccess {
+                _uiState.update { it.copy(cloudSyncError = null) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(cloudSyncError = err.localizedMessage ?: "Échec d'enregistrement cloud")
+                }
+            }
+        }
+    }
+
+    private fun startLiveClock() {
+        viewModelScope.launch {
+            while (true) {
+                val now = Date()
+                val rawDate = dateFormat.format(now)
+                val formattedDate = rawDate.replaceFirstChar {
+                    if (it.isLowerCase()) it.titlecase(Locale.FRANCE) else it.toString()
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        currentTimeText = timeFormat.format(now),
+                        currentSecondsText = secondsFormat.format(now),
+                        currentDateText = formattedDate,
+                    )
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun startStopwatchTicker() {
+        viewModelScope.launch {
+            while (true) {
+                delay(50L)
+                if (_uiState.value.isStopwatchRunning) {
+                    _uiState.update { it.copy(stopwatchMillis = it.stopwatchMillis + 50L) }
+                }
+            }
+        }
+    }
+
+    private fun startMusicTicker() {
+        viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val state = _uiState.value
+                if (state.isMusicPlaying) {
+                    val track = state.tracks[state.currentTrackIndex]
+                    val nextSec = state.musicProgressSec + 1
+                    if (nextSec >= track.durationSec) {
+                        val nextIdx = (state.currentTrackIndex + 1) % state.tracks.size
+                        _uiState.update { it.copy(currentTrackIndex = nextIdx, musicProgressSec = 0) }
+                    } else {
+                        _uiState.update { it.copy(musicProgressSec = nextSec) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun openApp(appId: PhoneAppId) {
+        _uiState.update { state ->
+            val updatedRecents = (listOf(appId) + state.recentApps.filterNot { it == appId }).take(6)
+            state.copy(
+                activeApp = appId,
+                recentApps = updatedRecents,
+                showRecents = false,
+                isQuickSettingsOpen = false,
+                webLaunchUrl = if (appId == PhoneAppId.WEB_APP) com.example.ui.web.WebAppUiState.HOME_URL else state.webLaunchUrl,
+                webLaunchTitle = if (appId == PhoneAppId.WEB_APP) "OMISSI Web" else state.webLaunchTitle,
+                webPortalMode = if (appId == PhoneAppId.WEB_APP) false else state.webPortalMode,
+            )
+        }
+    }
+
+    fun openCloudPortal(provider: CloudStorageProvider) {
+        _uiState.update { state ->
+            val updatedRecents = (listOf(PhoneAppId.WEB_APP) + state.recentApps.filterNot { it == PhoneAppId.WEB_APP }).take(6)
+            state.copy(
+                activeApp = PhoneAppId.WEB_APP,
+                recentApps = updatedRecents,
+                showRecents = false,
+                isQuickSettingsOpen = false,
+                webLaunchUrl = provider.url,
+                webLaunchTitle = provider.name,
+                webPortalMode = true,
+            )
+        }
+    }
+
+    fun toggleCloudProvider(providerId: String) {
+        val currentlyEnabled = providerId in _uiState.value.activeCloudProviderIds
+        val nextEnabled = !currentlyEnabled
+        _uiState.update { state ->
+            val nextSet = if (nextEnabled) {
+                state.activeCloudProviderIds + providerId
+            } else {
+                state.activeCloudProviderIds - providerId
+            }
+            state.copy(activeCloudProviderIds = nextSet)
+        }
+        launchCloudWrite { repo, uid ->
+            repo.setCloudProviderEnabled(uid, providerId, nextEnabled)
+        }
+    }
+
+    fun goHome() {
+        _uiState.update { state ->
+            state.copy(
+                activeApp = null,
+                showRecents = false,
+                isQuickSettingsOpen = false,
+                activeThreadId = null,
+                selectedPhotoId = null,
+                activeCallNumber = null,
+            )
+        }
+    }
+
+    fun toggleRecents() {
+        _uiState.update { state ->
+            state.copy(
+                showRecents = !state.showRecents,
+                isQuickSettingsOpen = false,
+            )
+        }
+    }
+
+    fun toggleQuickSettings() {
+        _uiState.update { state ->
+            state.copy(
+                isQuickSettingsOpen = !state.isQuickSettingsOpen,
+                showRecents = false,
+            )
+        }
+    }
+
+    fun closeQuickSettings() {
+        _uiState.update { it.copy(isQuickSettingsOpen = false) }
+    }
+
+    fun lockScreen() {
+        _uiState.update {
+            it.copy(
+                isScreenLocked = true,
+                isQuickSettingsOpen = false,
+                showRecents = false,
+                isPrivateSpaceUnlocked = false,
+                privateSpaceEnteredPin = "",
+                privateSpaceError = null,
+            )
+        }
+    }
+
+    fun unlockScreen() {
+        _uiState.update { it.copy(isScreenLocked = false) }
+    }
+
+    // Espaces (Personnel / Travail / Privé)
+    fun selectSpace(space: PhoneSpace) {
+        _uiState.update { state ->
+            state.copy(
+                activeSpace = space,
+                searchQuery = "",
+                privateSpaceError = null,
+            )
+        }
+        launchCloudWrite { repo, uid ->
+            repo.updateProfileFields(uid, mapOf("activeSpace" to space.name))
+        }
+    }
+
+    fun toggleWorkProfilePaused() {
+        val nextPaused = !_uiState.value.isWorkProfilePaused
+        _uiState.update { it.copy(isWorkProfilePaused = nextPaused) }
+        launchCloudWrite { repo, uid ->
+            repo.updateProfileFields(uid, mapOf("workProfilePaused" to nextPaused))
+        }
+    }
+
+    fun enterPrivateSpaceDigit(digit: String) {
+        val current = _uiState.value
+        if (current.isPrivateSpaceUnlocked || current.privateSpaceEnteredPin.length >= 4) return
+        val nextPin = current.privateSpaceEnteredPin + digit
+        if (nextPin.length < 4) {
+            _uiState.update {
+                it.copy(privateSpaceEnteredPin = nextPin, privateSpaceError = null)
+            }
+        } else if (nextPin == current.vaultPin) {
+            _uiState.update {
+                it.copy(
+                    privateSpaceEnteredPin = "",
+                    isPrivateSpaceUnlocked = true,
+                    privateSpaceError = null,
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    privateSpaceEnteredPin = "",
+                    privateSpaceError = "Code PIN incorrect (défaut : ${current.vaultPin})",
+                    privateSpaceShakeTick = it.privateSpaceShakeTick + 1,
+                )
+            }
+        }
+    }
+
+    fun backspacePrivateSpacePin() {
+        _uiState.update {
+            it.copy(
+                privateSpaceEnteredPin = it.privateSpaceEnteredPin.dropLast(1),
+                privateSpaceError = null,
+            )
+        }
+    }
+
+    fun clearPrivateSpacePin() {
+        _uiState.update {
+            it.copy(privateSpaceEnteredPin = "", privateSpaceError = null)
+        }
+    }
+
+    fun lockPrivateSpace() {
+        _uiState.update {
+            it.copy(
+                isPrivateSpaceUnlocked = false,
+                privateSpaceEnteredPin = "",
+                privateSpaceError = null,
+            )
+        }
+    }
+
+    fun closeRecentApp(appId: PhoneAppId) {
+        _uiState.update { state ->
+            val nextRecents = state.recentApps.filterNot { it == appId }
+            val nextActive = if (state.activeApp == appId) null else state.activeApp
+            state.copy(
+                recentApps = nextRecents,
+                activeApp = nextActive,
+            )
+        }
+    }
+
+    fun clearAllRecents() {
+        _uiState.update { state ->
+            state.copy(
+                recentApps = emptyList(),
+                activeApp = null,
+                showRecents = false,
+            )
+        }
+    }
+
+    fun handleSystemBack(): Boolean {
+        val state = _uiState.value
+        return when {
+            state.isQuickSettingsOpen -> {
+                _uiState.update { it.copy(isQuickSettingsOpen = false) }
+                true
+            }
+            state.showRecents -> {
+                _uiState.update { it.copy(showRecents = false) }
+                true
+            }
+            state.activeApp == PhoneAppId.MESSAGES && state.activeThreadId != null -> {
+                _uiState.update { it.copy(activeThreadId = null) }
+                true
+            }
+            state.activeApp == PhoneAppId.GALLERY && state.selectedPhotoId != null -> {
+                _uiState.update { it.copy(selectedPhotoId = null) }
+                true
+            }
+            state.activeApp == PhoneAppId.PHONE && state.activeCallNumber != null -> {
+                _uiState.update { it.copy(activeCallNumber = null) }
+                true
+            }
+            state.activeApp != null -> {
+                goHome()
+                true
+            }
+            else -> false
+        }
+    }
+
+    // Messages
+    fun openThread(threadId: String) {
+        _uiState.update { state ->
+            val updated = state.messageThreads.map { thread ->
+                if (thread.id == threadId) thread.copy(unreadCount = 0) else thread
+            }
+            state.copy(
+                activeApp = PhoneAppId.MESSAGES,
+                activeThreadId = threadId,
+                messageThreads = updated,
+                isQuickSettingsOpen = false,
+            )
+        }
+    }
+
+    fun openChatWithContact(contact: ContactPerson) {
+        val existing = _uiState.value.messageThreads.find {
+            it.contactName.equals(contact.name, ignoreCase = true)
+        }
+        if (existing != null) {
+            openThread(existing.id)
+        } else {
+            val newId = "t_${System.currentTimeMillis()}"
+            val newThread = MessageThread(
+                id = newId,
+                contactName = contact.name,
+                avatarInitials = contact.initials,
+                avatarColor = contact.color,
+                lastTime = _uiState.value.currentTimeText,
+                unreadCount = 0,
+                messages = listOf(
+                    ChatMessage("init_$newId", "Bonjour ${contact.name} !", _uiState.value.currentTimeText, true),
+                ),
+            )
+            _uiState.update { state ->
+                state.copy(
+                    activeApp = PhoneAppId.MESSAGES,
+                    activeThreadId = newId,
+                    messageThreads = listOf(newThread) + state.messageThreads,
+                )
+            }
+        }
+    }
+
+    fun closeThread() {
+        _uiState.update { it.copy(activeThreadId = null) }
+    }
+
+    fun sendMessage(threadId: String, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val time = _uiState.value.currentTimeText
+        _uiState.update { state ->
+            val updatedThreads = state.messageThreads.map { thread ->
+                if (thread.id == threadId) {
+                    val newMsg = ChatMessage(
+                        id = "msg_${System.currentTimeMillis()}",
+                        text = trimmed,
+                        time = time,
+                        isFromMe = true,
+                    )
+                    thread.copy(
+                        lastTime = time,
+                        messages = thread.messages + newMsg,
+                    )
+                } else {
+                    thread
+                }
+            }
+            state.copy(messageThreads = updatedThreads)
+        }
+    }
+
+    // Gallery & Camera
+    fun openPhoto(photoId: String) {
+        _uiState.update { it.copy(selectedPhotoId = photoId) }
+    }
+
+    fun closePhoto() {
+        _uiState.update { it.copy(selectedPhotoId = null) }
+    }
+
+    fun capturePhoto(mode: String) {
+        val count = _uiState.value.galleryPhotos.size + 1
+        val palette = listOf(
+            Triple(Color(0xFF1E1B4B), Color(0xFFF59E0B), Color(0xFFFDE68A)),
+            Triple(Color(0xFF064E3B), Color(0xFF10B981), Color(0xFFA7F3D0)),
+            Triple(Color(0xFF311042), Color(0xFFEC4899), Color(0xFFFBCFE8)),
+        )[count % 3]
+        val newPhoto = GalleryPhoto(
+            id = "cam_${System.currentTimeMillis()}",
+            title = "Capture $mode #$count",
+            location = "Appareil photo OMISSI",
+            dateLabel = "À l'instant • ${_uiState.value.currentTimeText}",
+            resolution = "4032 × 3024 • HDR",
+            gradientStart = palette.first,
+            gradientEnd = palette.second,
+            accentColor = palette.third,
+        )
+        _uiState.update { state ->
+            state.copy(galleryPhotos = listOf(newPhoto) + state.galleryPhotos)
+        }
+    }
+
+    // Phone Dialer
+    fun appendDialDigit(digit: String) {
+        _uiState.update { state ->
+            if (state.dialerInput.length < 16) {
+                state.copy(dialerInput = state.dialerInput + digit)
+            } else state
+        }
+    }
+
+    fun backspaceDialDigit() {
+        _uiState.update { state ->
+            state.copy(dialerInput = state.dialerInput.dropLast(1))
+        }
+    }
+
+    fun startCall(number: String, contactName: String? = null) {
+        val clean = number.trim()
+        if (clean.isEmpty()) return
+        val newLog = CallLogEntry(
+            id = "call_${System.currentTimeMillis()}",
+            name = contactName ?: clean,
+            number = clean,
+            timeLabel = "À l'instant",
+            type = CallType.OUTGOING,
+        )
+        _uiState.update { state ->
+            state.copy(
+                activeApp = PhoneAppId.PHONE,
+                activeCallNumber = contactName ?: clean,
+                callLogs = listOf(newLog) + state.callLogs,
+            )
+        }
+    }
+
+    fun endCall() {
+        _uiState.update { it.copy(activeCallNumber = null) }
+    }
+
+    // Vault (Coffre-fort)
+    fun enterVaultDigit(digit: String) {
+        val current = _uiState.value
+        if (current.isVaultUnlocked || current.enteredPin.length >= 4) return
+        val nextPin = current.enteredPin + digit
+        if (nextPin.length < 4) {
+            _uiState.update {
+                it.copy(enteredPin = nextPin, vaultError = null)
+            }
+        } else {
+            if (nextPin == current.vaultPin) {
+                _uiState.update {
+                    it.copy(
+                        enteredPin = "",
+                        isVaultUnlocked = true,
+                        vaultError = null,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        enteredPin = "",
+                        vaultError = "Code PIN incorrect. Veuillez réessayer.",
+                        vaultShakeTick = it.vaultShakeTick + 1,
+                    )
+                }
+            }
+        }
+    }
+
+    fun backspaceVaultPin() {
+        _uiState.update { state ->
+            state.copy(
+                enteredPin = state.enteredPin.dropLast(1),
+                vaultError = null,
+            )
+        }
+    }
+
+    fun clearVaultPin() {
+        _uiState.update { state ->
+            state.copy(enteredPin = "", vaultError = null)
+        }
+    }
+
+    fun lockVault() {
+        _uiState.update { state ->
+            state.copy(
+                isVaultUnlocked = false,
+                enteredPin = "",
+                vaultError = null,
+            )
+        }
+    }
+
+    fun updateVaultPin(newPin: String) {
+        if (newPin.length == 4 && newPin.all { it.isDigit() }) {
+            _uiState.update { it.copy(vaultPin = newPin) }
+            launchCloudWrite { repo, uid ->
+                repo.updateProfileFields(uid, mapOf("vaultPin" to newPin))
+            }
+        }
+    }
+
+    fun addVaultSecret(title: String, category: String, secretValue: String) {
+        if (title.isBlank() || secretValue.isBlank()) return
+        val item = VaultSecret(
+            id = "vs_${System.currentTimeMillis()}",
+            title = title.trim(),
+            category = category.trim().ifBlank { "Personnel" },
+            secretValue = secretValue.trim(),
+            updatedAt = "Ajouté à ${_uiState.value.currentTimeText}",
+        )
+        _uiState.update { it.copy(vaultSecrets = listOf(item) + it.vaultSecrets) }
+        launchCloudWrite { repo, uid -> repo.addSecret(uid, item) }
+    }
+
+    // Notes
+    fun addNote(title: String, content: String) {
+        if (title.isBlank() && content.isBlank()) return
+        val note = NoteItem(
+            id = "note_${System.currentTimeMillis()}",
+            title = title.ifBlank { "Nouvelle note" },
+            content = content,
+            updatedAt = "Aujourd'hui, ${_uiState.value.currentTimeText}",
+            tagColor = Color(0xFFF59E0B),
+        )
+        _uiState.update { it.copy(notes = listOf(note) + it.notes) }
+        launchCloudWrite { repo, uid -> repo.addNote(uid, note) }
+    }
+
+    fun deleteNote(noteId: String) {
+        _uiState.update { state ->
+            state.copy(notes = state.notes.filterNot { it.id == noteId })
+        }
+        launchCloudWrite { repo, uid -> repo.deleteNote(uid, noteId) }
+    }
+
+    // Tasks
+    fun toggleTask(taskId: String) {
+        val current = _uiState.value.tasks.find { it.id == taskId } ?: return
+        val nextDone = !current.done
+        _uiState.update { state ->
+            state.copy(
+                tasks = state.tasks.map { if (it.id == taskId) it.copy(done = nextDone) else it },
+            )
+        }
+        launchCloudWrite { repo, uid -> repo.toggleTask(uid, taskId, nextDone) }
+    }
+
+    fun addTask(title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return
+        val newTask = TodoTask(
+            id = "tk_${System.currentTimeMillis()}",
+            title = trimmed,
+            dueLabel = "Aujourd'hui",
+            done = false,
+        )
+        _uiState.update { it.copy(tasks = listOf(newTask) + it.tasks) }
+        launchCloudWrite { repo, uid -> repo.addTask(uid, newTask) }
+    }
+
+    fun deleteTask(taskId: String) {
+        _uiState.update { state ->
+            state.copy(tasks = state.tasks.filterNot { it.id == taskId })
+        }
+        launchCloudWrite { repo, uid -> repo.deleteTask(uid, taskId) }
+    }
+
+    // Music
+    fun toggleMusicPlay() {
+        _uiState.update { it.copy(isMusicPlaying = !it.isMusicPlaying) }
+    }
+
+    fun nextTrack() {
+        _uiState.update { state ->
+            val next = (state.currentTrackIndex + 1) % state.tracks.size
+            state.copy(currentTrackIndex = next, musicProgressSec = 0, isMusicPlaying = true)
+        }
+    }
+
+    fun prevTrack() {
+        _uiState.update { state ->
+            val prev = if (state.currentTrackIndex == 0) state.tracks.lastIndex else state.currentTrackIndex - 1
+            state.copy(currentTrackIndex = prev, musicProgressSec = 0, isMusicPlaying = true)
+        }
+    }
+
+    fun seekMusic(seconds: Int) {
+        _uiState.update { it.copy(musicProgressSec = seconds.coerceAtLeast(0)) }
+    }
+
+    // Clock
+    fun toggleAlarm(alarmId: String) {
+        _uiState.update { state ->
+            state.copy(
+                alarms = state.alarms.map { alarm ->
+                    if (alarm.id == alarmId) alarm.copy(enabled = !alarm.enabled) else alarm
+                },
+            )
+        }
+    }
+
+    fun toggleStopwatch() {
+        _uiState.update { it.copy(isStopwatchRunning = !it.isStopwatchRunning) }
+    }
+
+    fun resetStopwatch() {
+        _uiState.update { it.copy(isStopwatchRunning = false, stopwatchMillis = 0L) }
+    }
+
+    // Calculator
+    fun onCalcKey(key: String) {
+        _uiState.update { state ->
+            when (key) {
+                "C" -> state.copy(calcExpression = "", calcResult = "0")
+                "⌫" -> {
+                    val trimmed = state.calcExpression.dropLast(1)
+                    state.copy(
+                        calcExpression = trimmed,
+                        calcResult = evaluateSafe(trimmed) ?: "0",
+                    )
+                }
+                "=" -> {
+                    val eval = evaluateSafe(state.calcExpression)
+                    if (eval != null) {
+                        state.copy(calcExpression = eval, calcResult = eval)
+                    } else {
+                        state.copy(calcResult = "Erreur")
+                    }
+                }
+                else -> {
+                    val nextExpr = state.calcExpression + key
+                    state.copy(
+                        calcExpression = nextExpr,
+                        calcResult = evaluateSafe(nextExpr) ?: state.calcResult,
+                    )
+                }
+            }
+        }
+    }
+
+    // Settings & Quick Tiles
+    fun toggleWifi() {
+        val next = !_uiState.value.isWifiEnabled
+        _uiState.update { it.copy(isWifiEnabled = next) }
+        launchCloudWrite { repo, uid -> repo.updateProfileFields(uid, mapOf("wifiEnabled" to next)) }
+    }
+
+    fun toggleMobileData() {
+        _uiState.update { it.copy(isMobileDataEnabled = !it.isMobileDataEnabled) }
+    }
+
+    fun toggleBluetooth() {
+        val next = !_uiState.value.isBluetoothEnabled
+        _uiState.update { it.copy(isBluetoothEnabled = next) }
+        launchCloudWrite { repo, uid -> repo.updateProfileFields(uid, mapOf("bluetoothEnabled" to next)) }
+    }
+
+    fun toggleFlashlight() {
+        _uiState.update { it.copy(isFlashlightOn = !it.isFlashlightOn) }
+    }
+
+    fun toggleDoNotDisturb() {
+        _uiState.update { it.copy(isDoNotDisturb = !it.isDoNotDisturb) }
+    }
+
+    fun toggleDarkTheme() {
+        val next = !_uiState.value.isDarkTheme
+        _uiState.update { it.copy(isDarkTheme = next) }
+        launchCloudWrite { repo, uid -> repo.updateProfileFields(uid, mapOf("darkTheme" to next)) }
+    }
+
+    fun setBrightness(value: Float) {
+        val clamped = value.coerceIn(0.2f, 1f)
+        _uiState.update { it.copy(brightness = clamped) }
+        launchCloudWrite { repo, uid -> repo.updateProfileFields(uid, mapOf("brightness" to clamped.toDouble())) }
+    }
+
+    // Memory & Storage (Mémoire)
+    fun optimizeMemory() {
+        val current = _uiState.value
+        if (current.isOptimizingMemory) return
+        _uiState.update { it.copy(isOptimizingMemory = true) }
+        viewModelScope.launch {
+            delay(450L)
+            var nextRam = 0
+            var cleanupLabel = ""
+            _uiState.update { state ->
+                val removable = state.memoryProcesses.filter { !it.isSystem }
+                val freedRamMb = removable.sumOf { it.ramMb } + (state.ramUsedMb - 1980).coerceAtLeast(0).coerceAtMost(320)
+                nextRam = (state.ramUsedMb - freedRamMb).coerceAtLeast(1850)
+                val freedCacheMb = (state.storageCacheMb - 48).coerceAtLeast(0)
+                cleanupLabel = when {
+                    freedRamMb == 0 && freedCacheMb == 0 ->
+                        "Mémoire déjà optimisée (${nextRam} Mo RAM actifs)"
+                    freedCacheMb == 0 ->
+                        "Mémoire optimisée : $freedRamMb Mo de RAM libérés"
+                    freedRamMb == 0 ->
+                        "Cache nettoyé : $freedCacheMb Mo libérés"
+                    else ->
+                        "Mémoire optimisée : $freedRamMb Mo RAM et $freedCacheMb Mo de cache libérés"
+                }
+                state.copy(
+                    isOptimizingMemory = false,
+                    ramUsedMb = nextRam,
+                    storageCacheMb = 48,
+                    memoryProcesses = state.memoryProcesses.filter { it.isSystem },
+                    lastMemoryCleanupLabel = cleanupLabel,
+                )
+            }
+            launchCloudWrite { repo, uid ->
+                repo.updateProfileFields(
+                    uid,
+                    mapOf(
+                        "ramUsedMb" to nextRam.toLong(),
+                        "storageCacheMb" to 48L,
+                        "lastCleanupLabel" to cleanupLabel.take(160),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun cleanStorageCache() {
+        val freed = (_uiState.value.storageCacheMb - 48).coerceAtLeast(0)
+        val label = if (freed > 0) {
+            "$freed Mo de cache temporaire nettoyés"
+        } else {
+            "Le cache est déjà propre"
+        }
+        _uiState.update { state ->
+            state.copy(
+                storageCacheMb = 48,
+                lastMemoryCleanupLabel = label,
+            )
+        }
+        launchCloudWrite { repo, uid ->
+            repo.updateProfileFields(
+                uid,
+                mapOf(
+                    "storageCacheMb" to 48L,
+                    "lastCleanupLabel" to label.take(160),
+                ),
+            )
+        }
+    }
+
+    fun stopMemoryProcess(processId: String) {
+        var nextRam: Int? = null
+        var label = ""
+        _uiState.update { state ->
+            val target = state.memoryProcesses.find { it.id == processId } ?: return@update state
+            if (target.isSystem) return@update state
+            val updatedRam = (state.ramUsedMb - target.ramMb).coerceAtLeast(1750)
+            nextRam = updatedRam
+            label = "${target.name} fermé (${target.ramMb} Mo libérés)"
+            state.copy(
+                memoryProcesses = state.memoryProcesses.filterNot { it.id == processId },
+                ramUsedMb = updatedRam,
+                lastMemoryCleanupLabel = label,
+            )
+        }
+        val persistedRam = nextRam ?: return
+        launchCloudWrite { repo, uid ->
+            repo.updateProfileFields(
+                uid,
+                mapOf(
+                    "ramUsedMb" to persistedRam.toLong(),
+                    "lastCleanupLabel" to label.take(160),
+                ),
+            )
+        }
+    }
+
+    fun addFile(name: String, category: String = "Documents", sizeLabel: String = "1,4 Mo") {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val newFile = FileEntry(
+            id = "f_${System.currentTimeMillis()}",
+            name = cleanName.take(120),
+            category = category.trim().ifBlank { "Documents" }.take(60),
+            sizeLabel = sizeLabel.trim().ifBlank { "1,4 Mo" }.take(40),
+            dateLabel = "Aujourd'hui • ${_uiState.value.currentTimeText}",
+        )
+        _uiState.update { state ->
+            state.copy(files = listOf(newFile) + state.files)
+        }
+        launchCloudWrite { repo, uid -> repo.addFile(uid, newFile) }
+    }
+
+    fun deleteFile(fileId: String) {
+        _uiState.update { state ->
+            state.copy(files = state.files.filterNot { it.id == fileId })
+        }
+        launchCloudWrite { repo, uid -> repo.deleteFile(uid, fileId) }
+    }
+
+    private fun evaluateSafe(expr: String): String? {
+        if (expr.isBlank()) return "0"
+        val normalized = expr
+            .replace("×", "*")
+            .replace("÷", "/")
+            .replace(",", ".")
+        return try {
+            val tokens = tokenizeExpression(normalized) ?: return null
+            val result = evaluateTokens(tokens) ?: return null
+            if (result.isNaN() || result.isInfinite()) return null
+            if (result % 1.0 == 0.0 && kotlin.math.abs(result) < 1e12) {
+                result.toLong().toString()
+            } else {
+                String.format(Locale.US, "%.4f", result).trimEnd('0').trimEnd('.')
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun tokenizeExpression(input: String): List<String>? {
+        val tokens = mutableListOf<String>()
+        var current = StringBuilder()
+        for (i in input.indices) {
+            val ch = input[i]
+            if (ch.isDigit() || ch == '.') {
+                current.append(ch)
+            } else if (ch in listOf('+', '-', '*', '/')) {
+                if (ch == '-' && current.isEmpty() && (tokens.isEmpty() || tokens.last() in listOf("+", "-", "*", "/"))) {
+                    current.append(ch)
+                } else {
+                    if (current.isEmpty()) return null
+                    tokens.add(current.toString())
+                    current = StringBuilder()
+                    tokens.add(ch.toString())
+                }
+            } else {
+                return null
+            }
+        }
+        if (current.isNotEmpty()) {
+            tokens.add(current.toString())
+        }
+        return if (tokens.isEmpty() || tokens.last() in listOf("+", "-", "*", "/")) null else tokens
+    }
+
+    private fun evaluateTokens(tokens: List<String>): Double? {
+        val values = mutableListOf<Double>()
+        val ops = mutableListOf<String>()
+        var i = 0
+        while (i < tokens.size) {
+            val t = tokens[i]
+            if (t == "*" || t == "/") {
+                val left = values.removeAt(values.lastIndex)
+                val right = tokens.getOrNull(i + 1)?.toDoubleOrNull() ?: return null
+                val res = if (t == "*") left * right else {
+                    if (right == 0.0) return null
+                    left / right
+                }
+                values.add(res)
+                i += 2
+            } else if (t == "+" || t == "-") {
+                ops.add(t)
+                i++
+            } else {
+                values.add(t.toDoubleOrNull() ?: return null)
+                i++
+            }
+        }
+        var acc = values.firstOrNull() ?: return null
+        for (j in ops.indices) {
+            val next = values.getOrNull(j + 1) ?: return null
+            acc = if (ops[j] == "+") acc + next else acc - next
+        }
+        return acc
+    }
+}

@@ -1,0 +1,124 @@
+package com.example.cloud
+
+import androidx.annotation.Keep
+import com.example.ui.phone.FileEntry
+import com.example.ui.phone.NoteItem
+import com.example.ui.phone.TodoTask
+import com.example.ui.phone.VaultSecret
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import kotlinx.coroutines.flow.Flow
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiProfileDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String? = null,
+    val vaultPin: String = "1234",
+    val activeSpace: String = "PERSONAL",
+    val workProfilePaused: Boolean = false,
+    val darkTheme: Boolean = true,
+    val wifiEnabled: Boolean = true,
+    val bluetoothEnabled: Boolean = true,
+    val brightness: Double = 0.88,
+    val ramUsedMb: Long = 3840L,
+    val storageCacheMb: Long = 2640L,
+    val storageDocsGb: Double = 7.0,
+    val lastCleanupLabel: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiNoteDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val content: String = "",
+    val updatedLabel: String = "",
+    val tagColorArgb: Long = 0xFFF59E0BL,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiTaskDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val dueLabel: String = "",
+    val done: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiSecretDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val category: String = "",
+    val secretValue: String = "",
+    val updatedLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiFileDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val category: String = "",
+    val sizeLabel: String = "",
+    val dateLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiCloudProviderDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val providerId: String = "",
+    val enabled: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+interface OmissiCloudSync {
+    fun observeProfile(userId: String): Flow<OmissiProfileDoc?>
+    fun observeNotes(userId: String): Flow<List<OmissiNoteDoc>>
+    fun observeTasks(userId: String): Flow<List<OmissiTaskDoc>>
+    fun observeSecrets(userId: String): Flow<List<OmissiSecretDoc>>
+    fun observeFiles(userId: String): Flow<List<OmissiFileDoc>>
+    fun observeCloudProviders(userId: String): Flow<List<OmissiCloudProviderDoc>>
+
+    suspend fun ensureInitialWorkspace(
+        userId: String,
+        displayName: String?,
+        initialNotes: List<NoteItem>,
+        initialTasks: List<TodoTask>,
+        initialSecrets: List<VaultSecret>,
+        initialFiles: List<FileEntry>,
+    ): Result<Unit>
+
+    suspend fun updateProfileFields(userId: String, fields: Map<String, Any>): Result<Unit>
+    suspend fun addNote(userId: String, note: NoteItem): Result<Unit>
+    suspend fun deleteNote(userId: String, noteId: String): Result<Unit>
+    suspend fun addTask(userId: String, task: TodoTask): Result<Unit>
+    suspend fun toggleTask(userId: String, taskId: String, done: Boolean): Result<Unit>
+    suspend fun deleteTask(userId: String, taskId: String): Result<Unit>
+    suspend fun addSecret(userId: String, secret: VaultSecret): Result<Unit>
+    suspend fun addFile(userId: String, file: FileEntry): Result<Unit>
+    suspend fun deleteFile(userId: String, fileId: String): Result<Unit>
+    suspend fun setCloudProviderEnabled(userId: String, providerId: String, enabled: Boolean): Result<Unit>
+}
