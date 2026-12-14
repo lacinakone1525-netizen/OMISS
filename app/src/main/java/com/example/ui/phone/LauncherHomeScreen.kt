@@ -476,6 +476,8 @@ fun LauncherHomeScreen(
                                 if (!uiState.isPrivateSpaceUnlocked) {
                                     PrivateSpaceLockCard(
                                         enteredLength = uiState.privateSpaceEnteredPin.length,
+                                        isPinConfigured = uiState.isPinConfigured,
+                                        setupPinConfirming = uiState.setupPinConfirming,
                                         errorMessage = uiState.privateSpaceError,
                                         shakeTick = uiState.privateSpaceShakeTick,
                                         onDigitPress = onPrivateSpaceDigit,
@@ -711,6 +713,8 @@ private fun LauncherAppGrid(
 @Composable
 private fun PrivateSpaceLockCard(
     enteredLength: Int,
+    isPinConfigured: Boolean,
+    setupPinConfirming: Boolean,
     errorMessage: String?,
     shakeTick: Int,
     onDigitPress: (String) -> Unit,
@@ -758,12 +762,20 @@ private fun PrivateSpaceLockCard(
             }
 
             Text(
-                text = "Espace Privé verrouillé",
+                text = when {
+                    !isPinConfigured && setupPinConfirming -> "Confirmez votre code PIN"
+                    !isPinConfigured -> "Choisissez votre code PIN"
+                    else -> "Espace Privé verrouillé"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
             )
             Text(
-                text = "Entrez votre code PIN (défaut : 1234)",
+                text = when {
+                    !isPinConfigured && setupPinConfirming -> "Saisissez à nouveau vos 4 chiffres"
+                    !isPinConfigured -> "Créez votre code personnel à 4 chiffres"
+                    else -> "Entrez votre code PIN personnel"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFFA7F3D0),
             )

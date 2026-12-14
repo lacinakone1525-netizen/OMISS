@@ -105,6 +105,8 @@ fun AppVaultScreen(
         if (!unlocked) {
             VaultPinLockContent(
                 enteredLength = uiState.enteredPin.length,
+                isPinConfigured = uiState.isPinConfigured,
+                setupPinConfirming = uiState.setupPinConfirming,
                 errorMessage = uiState.vaultError,
                 shakeTick = uiState.vaultShakeTick,
                 onDigitPress = onDigitPress,
@@ -126,6 +128,8 @@ fun AppVaultScreen(
 @Composable
 private fun VaultPinLockContent(
     enteredLength: Int,
+    isPinConfigured: Boolean,
+    setupPinConfirming: Boolean,
     errorMessage: String?,
     shakeTick: Int,
     onDigitPress: (String) -> Unit,
@@ -179,14 +183,22 @@ private fun VaultPinLockContent(
                 }
 
                 Text(
-                    text = stringResource(R.string.vault_title),
+                    text = when {
+                        !isPinConfigured && setupPinConfirming -> stringResource(R.string.vault_confirm_title)
+                        !isPinConfigured -> stringResource(R.string.vault_setup_title)
+                        else -> stringResource(R.string.vault_title)
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     color = Color.White,
                     textAlign = TextAlign.Center,
                 )
 
                 Text(
-                    text = stringResource(R.string.vault_subtitle),
+                    text = when {
+                        !isPinConfigured && setupPinConfirming -> stringResource(R.string.vault_confirm_subtitle)
+                        !isPinConfigured -> stringResource(R.string.vault_setup_subtitle)
+                        else -> stringResource(R.string.vault_subtitle)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center,
@@ -269,10 +281,11 @@ private fun VaultPinLockContent(
                     color = Color.White.copy(alpha = 0.08f),
                 ) {
                     Text(
-                        text = if (bioHintVisible) {
-                            "Empreinte non configurée — entrez le code 1234"
-                        } else {
-                            stringResource(R.string.vault_default_hint)
+                        text = when {
+                            !isPinConfigured && setupPinConfirming -> "Étape 2/2 : confirmez votre code"
+                            !isPinConfigured -> "Étape 1/2 : choisissez votre code"
+                            bioHintVisible -> "Empreinte non configurée — entrez votre code personnel"
+                            else -> stringResource(R.string.vault_default_hint)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFFDE68A),
@@ -454,6 +467,7 @@ private fun VaultUnlockedContent(
     var showChangePinDialog by remember { mutableStateOf(false) }
     var showAddSecretDialog by remember { mutableStateOf(false) }
     var newPinInput by remember { mutableStateOf("") }
+    var confirmPinInput by remember { mutableStateOf("") }
     var secretTitle by remember { mutableStateOf("") }
     var secretCategory by remember { mutableStateOf("Personnel") }
     var secretVal by remember { mutableStateOf("") }
@@ -615,30 +629,52 @@ private fun VaultUnlockedContent(
     }
 
     if (showChangePinDialog) {
+        val pinsMismatch = confirmPinInput.length == 4 && newPinInput != confirmPinInput
         AlertDialog(
             onDismissRequest = {
                 showChangePinDialog = false
                 newPinInput = ""
+                confirmPinInput = ""
             },
             title = { Text("Modifier le code PIN") },
             text = {
-                OutlinedTextField(
-                    value = newPinInput,
-                    onValueChange = { input ->
-                        if (input.length <= 4 && input.all { it.isDigit() }) newPinInput = input
-                    },
-                    label = { Text("Nouveau code à 4 chiffres") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newPinInput,
+                        onValueChange = { input ->
+                            if (input.length <= 4 && input.all { it.isDigit() }) newPinInput = input
+                        },
+                        label = { Text("Nouveau code à 4 chiffres") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    )
+                    OutlinedTextField(
+                        value = confirmPinInput,
+                        onValueChange = { input ->
+                            if (input.length <= 4 && input.all { it.isDigit() }) confirmPinInput = input
+                        },
+                        label = { Text("Confirmer le nouveau code") },
+                        singleLine = true,
+                        isError = pinsMismatch,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    )
+                    if (pinsMismatch) {
+                        Text(
+                            text = "Les deux codes ne correspondent pas.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
-                    enabled = newPinInput.length == 4,
+                    enabled = newPinInput.length == 4 && newPinInput == confirmPinInput,
                     onClick = {
                         onUpdatePin(newPinInput)
                         showChangePinDialog = false
                         newPinInput = ""
+                        confirmPinInput = ""
                     },
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -647,7 +683,13 @@ private fun VaultUnlockedContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showChangePinDialog = false; newPinInput = "" }) {
+                TextButton(
+                    onClick = {
+                        showChangePinDialog = false
+                        newPinInput = ""
+                        confirmPinInput = ""
+                    },
+                ) {
                     Text("Annuler")
                 }
             },

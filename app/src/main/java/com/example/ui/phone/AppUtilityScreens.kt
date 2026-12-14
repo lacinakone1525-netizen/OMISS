@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -81,6 +84,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +103,7 @@ fun SettingsAppScreen(
     onSelectSpace: (PhoneSpace) -> Unit,
     onOpenMemory: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
+    onVerifyAndUpdatePin: (String, String) -> Boolean = { _, _ -> false },
     onSignOut: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -367,6 +373,152 @@ fun SettingsAppScreen(
             }
 
             val context = LocalContext.current
+            var showPinDialog by remember { mutableStateOf(false) }
+            var currentPinInput by remember { mutableStateOf("") }
+            var newPinInput by remember { mutableStateOf("") }
+            var confirmPinInput by remember { mutableStateOf("") }
+            var pinDialogError by remember { mutableStateOf<String?>(null) }
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            tint = Color(0xFFF59E0B),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sécurité & Code PIN", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (uiState.isPinConfigured) {
+                                    "Votre code personnel à 4 chiffres est actif."
+                                } else {
+                                    "Aucun code défini — choisissez votre propre code à 4 chiffres."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            currentPinInput = ""
+                            newPinInput = ""
+                            confirmPinInput = ""
+                            pinDialogError = null
+                            showPinDialog = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_pin_button"),
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            if (uiState.isPinConfigured) "Modifier mon code PIN" else "Choisir mon code PIN",
+                        )
+                    }
+                }
+            }
+
+            if (showPinDialog) {
+                AlertDialog(
+                    onDismissRequest = { showPinDialog = false },
+                    title = {
+                        Text(if (uiState.isPinConfigured) "Modifier mon code PIN" else "Choisir mon code PIN")
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (uiState.isPinConfigured) {
+                                OutlinedTextField(
+                                    value = currentPinInput,
+                                    onValueChange = { input ->
+                                        if (input.length <= 4 && input.all(Char::isDigit)) {
+                                            currentPinInput = input
+                                            pinDialogError = null
+                                        }
+                                    },
+                                    label = { Text("Code actuel (4 chiffres)") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                )
+                            }
+                            OutlinedTextField(
+                                value = newPinInput,
+                                onValueChange = { input ->
+                                    if (input.length <= 4 && input.all(Char::isDigit)) {
+                                        newPinInput = input
+                                        pinDialogError = null
+                                    }
+                                },
+                                label = { Text("Nouveau code à 4 chiffres") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            )
+                            OutlinedTextField(
+                                value = confirmPinInput,
+                                onValueChange = { input ->
+                                    if (input.length <= 4 && input.all(Char::isDigit)) {
+                                        confirmPinInput = input
+                                        pinDialogError = null
+                                    }
+                                },
+                                label = { Text("Confirmer le nouveau code") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            )
+                            if (pinDialogError != null) {
+                                Text(
+                                    text = pinDialogError.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            enabled = newPinInput.length == 4 && confirmPinInput.length == 4 &&
+                                (!uiState.isPinConfigured || currentPinInput.length == 4),
+                            onClick = {
+                                if (newPinInput != confirmPinInput) {
+                                    pinDialogError = "Les deux codes ne correspondent pas."
+                                } else if (!onVerifyAndUpdatePin(currentPinInput, newPinInput)) {
+                                    pinDialogError = "Code PIN actuel incorrect."
+                                } else {
+                                    showPinDialog = false
+                                    Toast.makeText(context, "Code PIN personnel enregistré", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        ) {
+                            Text("Enregistrer")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showPinDialog = false }) {
+                            Text("Annuler")
+                        }
+                    },
+                )
+            }
+
             val updateStatus = uiState.appUpdateStatus
 
             Card(

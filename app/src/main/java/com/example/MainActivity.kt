@@ -27,6 +27,7 @@ import com.example.cloud.authStateFlow
 import com.example.cloud.signOutUser
 import com.example.ui.phone.PhoneRootScreen
 import com.example.ui.phone.PhoneViewModel
+import com.example.ui.phone.SharedPreferencesPinStore
 import com.example.ui.theme.BasbousaWebTheme
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -71,9 +72,19 @@ private fun OmissiAppContent() {
             runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
     }
     if (!isFirebaseReady) {
-        val localViewModel: PhoneViewModel = viewModel(key = "omissi_local_no_firebase") {
-            PhoneViewModel()
-        }
+        val localViewModel: PhoneViewModel = viewModel(
+            key = "omissi_local_no_firebase",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    PhoneViewModel(
+                        localPinStore = SharedPreferencesPinStore(app, scopeKey = "local"),
+                    )
+                }
+            },
+        )
         val uiState by localViewModel.uiState.collectAsStateWithLifecycle()
         BasbousaWebTheme(darkTheme = uiState.isDarkTheme) {
             PhoneRootScreen(
@@ -120,6 +131,7 @@ private fun OmissiAppContent() {
                             currentUserId = user.uid,
                             currentUserEmail = user.email,
                             currentUserDisplayName = user.displayName,
+                            localPinStore = SharedPreferencesPinStore(app, scopeKey = "user_${user.uid}"),
                         )
                     }
                 },

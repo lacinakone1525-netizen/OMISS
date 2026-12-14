@@ -1,5 +1,6 @@
 package com.example.ui.phone
 
+import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +25,40 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class StoredPinConfig(
+    val pin: String,
+    val configured: Boolean,
+)
+
+interface LocalPinStore {
+    fun loadPinConfig(): StoredPinConfig?
+    fun savePinConfig(pin: String, configured: Boolean)
+}
+
+class SharedPreferencesPinStore(
+    context: Context,
+    private val scopeKey: String = "local",
+) : LocalPinStore {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        "omissi_pin_prefs",
+        Context.MODE_PRIVATE,
+    )
+
+    override fun loadPinConfig(): StoredPinConfig? {
+        val configured = prefs.getBoolean("${scopeKey}_configured", false)
+        val pin = prefs.getString("${scopeKey}_pin", null).orEmpty()
+        if (!configured || pin.length != 4 || !pin.all(Char::isDigit)) return null
+        return StoredPinConfig(pin = pin, configured = true)
+    }
+
+    override fun savePinConfig(pin: String, configured: Boolean) {
+        prefs.edit()
+            .putString("${scopeKey}_pin", pin)
+            .putBoolean("${scopeKey}_configured", configured)
+            .apply()
+    }
+}
+
 class PhoneViewModel(
     private val cloudRepository: OmissiCloudSync? = null,
     private val currentUserId: String? = null,
@@ -32,13 +67,19 @@ class PhoneViewModel(
     private val updateChecker: AppUpdateChecker? = GitHubReleaseUpdateChecker(),
     private val installedVersionCode: Int = BuildConfig.VERSION_CODE,
     private val installedVersionName: String = BuildConfig.VERSION_NAME,
+    private val localPinStore: LocalPinStore? = null,
 ) : ViewModel() {
+
+    private val initialPinConfig = localPinStore?.loadPinConfig()
+        ?.takeIf { it.configured && it.pin.length == 4 && it.pin.all(Char::isDigit) }
 
     private val _uiState = MutableStateFlow(
         PhoneUiState(
             cloudAccountEmail = currentUserEmail,
             cloudSyncActive = cloudRepository != null && !currentUserId.isNullOrBlank(),
             appVersionLabel = "v$installedVersionName (build $installedVersionCode)",
+            vaultPin = initialPinConfig?.pin.orEmpty(),
+            isPinConfigured = initialPinConfig != null,
         ),
     )
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
@@ -123,9 +164,22 @@ class PhoneViewModel(
                 if (profile != null) {
                     val space = enumValues<PhoneSpace>().firstOrNull { it.name == profile.activeSpace }
                         ?: PhoneSpace.PERSONAL
+                    val validRemotePin = profile.vaultPin.takeIf { it.length == 4 && it.all(Char::isDigit) }
+                    val remoteConfigured = profile.pinConfigured
+                        ?: (validRemotePin != null && validRemotePin != "1234" && validRemotePin != "0000")
+                    if (remoteConfigured && validRemotePin != null) {
+                        localPinStore?.savePinConfig(validRemotePin, true)
+                    }
                     _uiState.update { state ->
+                        val resolvedConfigured = remoteConfigured || state.isPinConfigured
+                        val resolvedPin = when {
+                            remoteConfigured && validRemotePin != null -> validRemotePin
+                            state.isPinConfigured && state.vaultPin.length == 4 -> state.vaultPin
+                            else -> ""
+                        }
                         state.copy(
-                            vaultPin = profile.vaultPin.takeIf { it.length == 4 && it.all(Char::isDigit) } ?: state.vaultPin,
+                            vaultPin = resolvedPin,
+                            isPinConfigured = resolvedConfigured,
                             activeSpace = space,
                             isWorkProfilePaused = profile.workProfilePaused,
                             isDarkTheme = profile.darkTheme,
@@ -440,6 +494,42 @@ class PhoneViewModel(
             _uiState.update {
                 it.copy(privateSpaceEnteredPin = nextPin, privateSpaceError = null)
             }
+            return
+        }
+        if (!current.isPinConfigured) {
+            if (!current.setupPinConfirming) {
+                _uiState.update {
+                    it.copy(
+                        setupPinDraft = nextPin,
+                        setupPinConfirming = true,
+                        privateSpaceEnteredPin = "",
+                        privateSpaceError = null,
+                    )
+                }
+            } else if (nextPin == current.setupPinDraft) {
+                _uiState.update {
+                    it.copy(
+                        vaultPin = nextPin,
+                        isPinConfigured = true,
+                        setupPinDraft = "",
+                        setupPinConfirming = false,
+                        privateSpaceEnteredPin = "",
+                        isPrivateSpaceUnlocked = true,
+                        privateSpaceError = null,
+                    )
+                }
+                persistCustomPin(nextPin)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        setupPinDraft = "",
+                        setupPinConfirming = false,
+                        privateSpaceEnteredPin = "",
+                        privateSpaceError = "Les deux codes ne correspondent pas. Veuillez recommencer.",
+                        privateSpaceShakeTick = it.privateSpaceShakeTick + 1,
+                    )
+                }
+            }
         } else if (nextPin == current.vaultPin) {
             _uiState.update {
                 it.copy(
@@ -452,7 +542,7 @@ class PhoneViewModel(
             _uiState.update {
                 it.copy(
                     privateSpaceEnteredPin = "",
-                    privateSpaceError = "Code PIN incorrect (défaut : ${current.vaultPin})",
+                    privateSpaceError = "Code PIN incorrect. Veuillez réessayer.",
                     privateSpaceShakeTick = it.privateSpaceShakeTick + 1,
                 )
             }
@@ -470,7 +560,12 @@ class PhoneViewModel(
 
     fun clearPrivateSpacePin() {
         _uiState.update {
-            it.copy(privateSpaceEnteredPin = "", privateSpaceError = null)
+            it.copy(
+                privateSpaceEnteredPin = "",
+                privateSpaceError = null,
+                setupPinDraft = if (!it.isPinConfigured) "" else it.setupPinDraft,
+                setupPinConfirming = if (!it.isPinConfigured) false else it.setupPinConfirming,
+            )
         }
     }
 
@@ -687,23 +782,57 @@ class PhoneViewModel(
             _uiState.update {
                 it.copy(enteredPin = nextPin, vaultError = null)
             }
-        } else {
-            if (nextPin == current.vaultPin) {
+            return
+        }
+        if (!current.isPinConfigured) {
+            if (!current.setupPinConfirming) {
                 _uiState.update {
                     it.copy(
+                        setupPinDraft = nextPin,
+                        setupPinConfirming = true,
+                        enteredPin = "",
+                        vaultError = null,
+                    )
+                }
+            } else if (nextPin == current.setupPinDraft) {
+                _uiState.update {
+                    it.copy(
+                        vaultPin = nextPin,
+                        isPinConfigured = true,
+                        setupPinDraft = "",
+                        setupPinConfirming = false,
                         enteredPin = "",
                         isVaultUnlocked = true,
                         vaultError = null,
                     )
                 }
+                persistCustomPin(nextPin)
             } else {
                 _uiState.update {
                     it.copy(
+                        setupPinDraft = "",
+                        setupPinConfirming = false,
                         enteredPin = "",
-                        vaultError = "Code PIN incorrect. Veuillez réessayer.",
+                        vaultError = "Les deux codes ne correspondent pas. Veuillez recommencer.",
                         vaultShakeTick = it.vaultShakeTick + 1,
                     )
                 }
+            }
+        } else if (nextPin == current.vaultPin) {
+            _uiState.update {
+                it.copy(
+                    enteredPin = "",
+                    isVaultUnlocked = true,
+                    vaultError = null,
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    enteredPin = "",
+                    vaultError = "Code PIN incorrect. Veuillez réessayer.",
+                    vaultShakeTick = it.vaultShakeTick + 1,
+                )
             }
         }
     }
@@ -719,7 +848,12 @@ class PhoneViewModel(
 
     fun clearVaultPin() {
         _uiState.update { state ->
-            state.copy(enteredPin = "", vaultError = null)
+            state.copy(
+                enteredPin = "",
+                vaultError = null,
+                setupPinDraft = if (!state.isPinConfigured) "" else state.setupPinDraft,
+                setupPinConfirming = if (!state.isPinConfigured) false else state.setupPinConfirming,
+            )
         }
     }
 
@@ -735,10 +869,40 @@ class PhoneViewModel(
 
     fun updateVaultPin(newPin: String) {
         if (newPin.length == 4 && newPin.all { it.isDigit() }) {
-            _uiState.update { it.copy(vaultPin = newPin) }
-            launchCloudWrite { repo, uid ->
-                repo.updateProfileFields(uid, mapOf("vaultPin" to newPin))
+            _uiState.update {
+                it.copy(
+                    vaultPin = newPin,
+                    isPinConfigured = true,
+                    setupPinDraft = "",
+                    setupPinConfirming = false,
+                    vaultError = null,
+                    privateSpaceError = null,
+                )
             }
+            persistCustomPin(newPin)
+        }
+    }
+
+    fun verifyAndUpdateVaultPin(currentPin: String, newPin: String): Boolean {
+        if (newPin.length != 4 || !newPin.all { it.isDigit() }) return false
+        val state = _uiState.value
+        if (state.isPinConfigured && currentPin != state.vaultPin) {
+            return false
+        }
+        updateVaultPin(newPin)
+        return true
+    }
+
+    private fun persistCustomPin(newPin: String) {
+        localPinStore?.savePinConfig(newPin, true)
+        launchCloudWrite { repo, uid ->
+            repo.updateProfileFields(
+                uid,
+                mapOf(
+                    "vaultPin" to newPin,
+                    "pinConfigured" to true,
+                ),
+            )
         }
     }
 

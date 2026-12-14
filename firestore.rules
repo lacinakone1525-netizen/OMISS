@@ -31,6 +31,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == request.auth.uid &&
              (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 100)) &&
              data.vaultPin is string && data.vaultPin.size() == 4 && data.vaultPin.matches('^[0-9]{4}$') &&
+             (!('pinConfigured' in data) || data.pinConfigured is bool) &&
              data.activeSpace is string && data.activeSpace in ['PERSONAL', 'WORK', 'PRIVATE'] &&
              data.workProfilePaused is bool &&
              data.darkTheme is bool &&
@@ -103,7 +104,7 @@ service cloud.firestore {
                          'ramUsedMb', 'storageCacheMb', 'storageDocsGb', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'displayName', 'vaultPin', 'activeSpace', 'workProfilePaused',
+                         'userId', 'displayName', 'vaultPin', 'pinConfigured', 'activeSpace', 'workProfilePaused',
                          'darkTheme', 'wifiEnabled', 'bluetoothEnabled', 'brightness',
                          'ramUsedMb', 'storageCacheMb', 'storageDocsGb', 'lastCleanupLabel',
                          'createdAt', 'updatedAt'
@@ -115,7 +116,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName', 'vaultPin', 'activeSpace', 'workProfilePaused',
+                         'displayName', 'vaultPin', 'pinConfigured', 'activeSpace', 'workProfilePaused',
                          'darkTheme', 'wifiEnabled', 'bluetoothEnabled', 'brightness',
                          'ramUsedMb', 'storageCacheMb', 'storageDocsGb', 'lastCleanupLabel',
                          'updatedAt'

@@ -25,8 +25,12 @@
     <string name="nav_recents_cd">Applications récentes</string>
     <string name="vault_title">Coffre-fort sécurisé</string>
     <string name="vault_subtitle">Entrez votre code PIN à 4 chiffres</string>
+    <string name="vault_setup_title">Créer votre code PIN</string>
+    <string name="vault_setup_subtitle">Choisissez un code personnel à 4 chiffres</string>
+    <string name="vault_confirm_title">Confirmer votre code PIN</string>
+    <string name="vault_confirm_subtitle">Saisissez à nouveau vos 4 chiffres pour valider</string>
     <string name="vault_pin_error">Code PIN incorrect. Veuillez réessayer.</string>
-    <string name="vault_default_hint">Code par défaut : 1234</string>
+    <string name="vault_default_hint">Code personnel protégé</string>
     <string name="vault_unlocked_title">Coffre-fort déverrouillé</string>
     <string name="vault_lock_action">Verrouiller</string>
     <string name="recents_title">Applications récentes</string>

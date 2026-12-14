@@ -211,6 +211,7 @@ fun PhoneRootScreen(
                             onSelectSpace = viewModel::selectSpace,
                             onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
                             onCheckForUpdates = { viewModel.checkForAppUpdates(silent = false) },
+                            onVerifyAndUpdatePin = viewModel::verifyAndUpdateVaultPin,
                             onSignOut = onSignOut,
                         )
 

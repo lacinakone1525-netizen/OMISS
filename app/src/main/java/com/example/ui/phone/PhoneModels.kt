@@ -219,7 +219,10 @@ data class PhoneUiState(
     val calcExpression: String = "",
     val calcResult: String = "0",
     // Vault (Coffre-fort)
-    val vaultPin: String = "1234",
+    val vaultPin: String = "",
+    val isPinConfigured: Boolean = false,
+    val setupPinDraft: String = "",
+    val setupPinConfirming: Boolean = false,
     val enteredPin: String = "",
     val isVaultUnlocked: Boolean = false,
     val vaultError: String? = null,

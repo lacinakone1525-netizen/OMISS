@@ -94,6 +94,8 @@ test("Authenticated owner: valid workspace profile create and partial update suc
   await assertSucceeds(
     profileRef.update({
       activeSpace: "WORK",
+      vaultPin: "4829",
+      pinConfigured: true,
       ramUsedMb: 2100,
       storageCacheMb: 48,
       lastCleanupLabel: "Mémoire optimisée",
@@ -104,6 +106,7 @@ test("Authenticated owner: valid workspace profile create and partial update suc
   // Also test creating a profile without optional displayName (matching Kotlin when displayName is null)
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const bobProfile = validProfilePayload(BOB_UID, created);
+  bobProfile.pinConfigured = false;
   delete bobProfile.displayName;
   await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(bobProfile));
 
@@ -121,10 +124,16 @@ test("Authenticated owner: valid workspace profile create and partial update suc
     })
   );
 
-  // Reject invalid PIN, invalid space, ghost field, future timestamp
+  // Reject invalid PIN, invalid pinConfigured type, invalid space, ghost field, future timestamp
   await assertFails(
     profileRef.update({
       vaultPin: "abc",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    profileRef.update({
+      pinConfigured: "yes",
       updatedAt: new Date(Date.now() - 500),
     })
   );

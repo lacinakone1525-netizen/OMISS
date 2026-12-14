@@ -14,20 +14,50 @@ import org.junit.Test
 class PhoneViewModelTest {
 
     @Test
-    fun `vault wrong pin shows error and correct pin unlocks`() {
-        val vm = PhoneViewModel()
+    fun `vault lets user choose custom pin, rejects mismatch and wrong pin, and unlocks`() {
+        val fakeStore = FakePinStore()
+        val vm = PhoneViewModel(updateChecker = null, localPinStore = fakeStore)
 
-        // Enter wrong PIN 0000
+        assertFalse(vm.uiState.value.isPinConfigured)
+        assertEquals("", vm.uiState.value.vaultPin)
+
+        // Step 1: enter 4829, Step 2: enter mismatched 0000 -> resets setup with error
+        listOf("4", "8", "2", "9").forEach { vm.enterVaultDigit(it) }
+        assertTrue(vm.uiState.value.setupPinConfirming)
+        assertFalse(vm.uiState.value.isVaultUnlocked)
+
         repeat(4) { vm.enterVaultDigit("0") }
+        assertFalse(vm.uiState.value.isPinConfigured)
+        assertFalse(vm.uiState.value.setupPinConfirming)
         assertFalse(vm.uiState.value.isVaultUnlocked)
         assertNotNull(vm.uiState.value.vaultError)
         assertEquals(1, vm.uiState.value.vaultShakeTick)
-        assertEquals("", vm.uiState.value.enteredPin)
 
-        // Enter correct default PIN 1234
+        // Confirm matching custom PIN 7391 -> saves and unlocks
+        listOf("7", "3", "9", "1").forEach { vm.enterVaultDigit(it) }
+        assertTrue(vm.uiState.value.setupPinConfirming)
+        listOf("7", "3", "9", "1").forEach { vm.enterVaultDigit(it) }
+        assertTrue(vm.uiState.value.isPinConfigured)
+        assertTrue(vm.uiState.value.isVaultUnlocked)
+        assertEquals("7391", vm.uiState.value.vaultPin)
+        assertEquals("7391", fakeStore.savedPin)
+        assertTrue(fakeStore.savedConfigured)
+
+        // Lock, reject wrong PIN (e.g. 1234), unlock with 7391
+        vm.lockVault()
+        assertFalse(vm.uiState.value.isVaultUnlocked)
         listOf("1", "2", "3", "4").forEach { vm.enterVaultDigit(it) }
+        assertFalse(vm.uiState.value.isVaultUnlocked)
+        assertNotNull(vm.uiState.value.vaultError)
+
+        listOf("7", "3", "9", "1").forEach { vm.enterVaultDigit(it) }
         assertTrue(vm.uiState.value.isVaultUnlocked)
         assertNull(vm.uiState.value.vaultError)
+
+        // Re-creating ViewModel with same LocalPinStore remembers configured PIN
+        val reloadedVm = PhoneViewModel(updateChecker = null, localPinStore = fakeStore)
+        assertTrue(reloadedVm.uiState.value.isPinConfigured)
+        assertEquals("7391", reloadedVm.uiState.value.vaultPin)
     }
 
     @Test
@@ -55,8 +85,8 @@ class PhoneViewModelTest {
     }
 
     @Test
-    fun `switching spaces and unlocking private space with pin`() {
-        val vm = PhoneViewModel()
+    fun `switching spaces lets user set custom pin in private space and rejects wrong pin without leaking`() {
+        val vm = PhoneViewModel(updateChecker = null)
         assertEquals(com.example.ui.phone.PhoneSpace.PERSONAL, vm.uiState.value.activeSpace)
 
         vm.selectSpace(com.example.ui.phone.PhoneSpace.WORK)
@@ -67,19 +97,32 @@ class PhoneViewModelTest {
         vm.selectSpace(com.example.ui.phone.PhoneSpace.PRIVATE)
         assertEquals(com.example.ui.phone.PhoneSpace.PRIVATE, vm.uiState.value.activeSpace)
         assertFalse(vm.uiState.value.isPrivateSpaceUnlocked)
+        assertFalse(vm.uiState.value.isPinConfigured)
 
-        // Wrong PIN
-        repeat(4) { vm.enterPrivateSpaceDigit("9") }
-        assertFalse(vm.uiState.value.isPrivateSpaceUnlocked)
-        assertNotNull(vm.uiState.value.privateSpaceError)
-
-        // Correct default PIN 1234
-        listOf("1", "2", "3", "4").forEach { vm.enterPrivateSpaceDigit(it) }
+        // Create and confirm custom PIN 6042
+        listOf("6", "0", "4", "2").forEach { vm.enterPrivateSpaceDigit(it) }
+        assertTrue(vm.uiState.value.setupPinConfirming)
+        listOf("6", "0", "4", "2").forEach { vm.enterPrivateSpaceDigit(it) }
+        assertTrue(vm.uiState.value.isPinConfigured)
         assertTrue(vm.uiState.value.isPrivateSpaceUnlocked)
         assertNull(vm.uiState.value.privateSpaceError)
 
         vm.lockPrivateSpace()
         assertFalse(vm.uiState.value.isPrivateSpaceUnlocked)
+
+        // Wrong PIN 9999 must fail and never leak the real PIN in the error message
+        repeat(4) { vm.enterPrivateSpaceDigit("9") }
+        assertFalse(vm.uiState.value.isPrivateSpaceUnlocked)
+        val err = vm.uiState.value.privateSpaceError
+        assertNotNull(err)
+        assertFalse(err!!.contains("6042"))
+
+        // VerifySettings PIN update rejects wrong current PIN and accepts correct one
+        assertFalse(vm.verifyAndUpdateVaultPin("0000", "2580"))
+        assertTrue(vm.verifyAndUpdateVaultPin("6042", "2580"))
+
+        listOf("2", "5", "8", "0").forEach { vm.enterPrivateSpaceDigit(it) }
+        assertTrue(vm.uiState.value.isPrivateSpaceUnlocked)
     }
 
     @Test
@@ -136,6 +179,7 @@ class PhoneViewModelTest {
             assertTrue(fakeRepo.addedNotes.any { it.title == "Test Cloud" })
             assertTrue(fakeRepo.addedFiles.any { it.name == "backup-cloud.json" })
             assertEquals("5678", fakeRepo.profileUpdates["vaultPin"])
+            assertEquals(true, fakeRepo.profileUpdates["pinConfigured"])
             assertEquals("WORK", fakeRepo.profileUpdates["activeSpace"])
             assertTrue(fakeRepo.seedCompletedBeforeFirstUpdate)
             assertNull(vm.uiState.value.cloudSyncError)
@@ -297,6 +341,22 @@ class PhoneViewModelTest {
             store.clear()
             kotlinx.coroutines.Dispatchers.resetMain()
         }
+    }
+}
+
+private class FakePinStore : com.example.ui.phone.LocalPinStore {
+    var savedPin: String = ""
+    var savedConfigured: Boolean = false
+
+    override fun loadPinConfig(): com.example.ui.phone.StoredPinConfig? {
+        return if (savedConfigured && savedPin.length == 4) {
+            com.example.ui.phone.StoredPinConfig(savedPin, true)
+        } else null
+    }
+
+    override fun savePinConfig(pin: String, configured: Boolean) {
+        savedPin = pin
+        savedConfigured = configured
     }
 }
 

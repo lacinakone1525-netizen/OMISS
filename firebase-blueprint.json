@@ -17,6 +17,10 @@
           "type": "string",
           "description": "4-digit numeric PIN protecting Vault and Private Space."
         },
+        "pinConfigured": {
+          "type": "boolean",
+          "description": "Whether the user has explicitly chosen their personal 4-digit PIN."
+        },
         "activeSpace": {
           "type": "string",
           "enum": ["PERSONAL", "WORK", "PRIVATE"],
