@@ -84,6 +84,7 @@ fun AppMemoryScreen(
     onOpenFilesApp: () -> Unit = {},
     onOpenCameraApp: () -> Unit = {},
     onOpenVoiceApp: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
     onToggleCloudProvider: (String) -> Unit = {},
     onOpenCloudProvider: (CloudStorageProvider) -> Unit = {},
     onDismissCloudError: () -> Unit = {},
@@ -522,6 +523,16 @@ fun AppMemoryScreen(
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
                             Text("Nettoyer le cache (${uiState.storageCacheMb} Mo)")
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenDiagnostics,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("memory_open_diagnostics_button"),
+                        ) {
+                            Text("Inspecter SoC, Capteurs live & OS (${tel.hardwareSpecs.sensorCount}) →")
                         }
                     }
                 }

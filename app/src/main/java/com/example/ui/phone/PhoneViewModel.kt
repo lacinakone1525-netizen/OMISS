@@ -569,6 +569,7 @@ class PhoneViewModel(
                 recentApps = updatedRecents,
                 showRecents = false,
                 isQuickSettingsOpen = false,
+                isAppDrawerOpen = false,
                 webLaunchUrl = if (appId == PhoneAppId.WEB_APP) com.example.ui.web.WebAppUiState.HOME_URL else state.webLaunchUrl,
                 webLaunchTitle = if (appId == PhoneAppId.WEB_APP) "OMISSI Web" else state.webLaunchTitle,
                 webPortalMode = if (appId == PhoneAppId.WEB_APP) false else state.webPortalMode,
@@ -664,6 +665,7 @@ class PhoneViewModel(
                 recentApps = updatedRecents,
                 showRecents = false,
                 isQuickSettingsOpen = false,
+                isAppDrawerOpen = false,
                 webLaunchUrl = app.url,
                 webLaunchTitle = app.name,
                 webPortalMode = true,
@@ -705,9 +707,34 @@ class PhoneViewModel(
                 activeApp = null,
                 showRecents = false,
                 isQuickSettingsOpen = false,
+                isAppDrawerOpen = false,
                 activeThreadId = null,
                 selectedPhotoId = null,
                 activeCallNumber = null,
+            )
+        }
+    }
+
+    fun openAppDrawer() {
+        _uiState.update {
+            it.copy(
+                isAppDrawerOpen = true,
+                isQuickSettingsOpen = false,
+                showRecents = false,
+            )
+        }
+    }
+
+    fun closeAppDrawer() {
+        _uiState.update { it.copy(isAppDrawerOpen = false) }
+    }
+
+    fun toggleAppDrawer() {
+        _uiState.update {
+            it.copy(
+                isAppDrawerOpen = !it.isAppDrawerOpen,
+                isQuickSettingsOpen = false,
+                showRecents = false,
             )
         }
     }
@@ -740,6 +767,7 @@ class PhoneViewModel(
                 isScreenLocked = true,
                 isQuickSettingsOpen = false,
                 showRecents = false,
+                isAppDrawerOpen = false,
                 isPrivateSpaceUnlocked = false,
                 privateSpaceEnteredPin = "",
                 privateSpaceError = null,
@@ -757,6 +785,7 @@ class PhoneViewModel(
             state.copy(
                 activeSpace = space,
                 searchQuery = "",
+                isAppDrawerOpen = false,
                 privateSpaceError = null,
             )
         }
@@ -906,6 +935,10 @@ class PhoneViewModel(
             }
             state.showRecents -> {
                 _uiState.update { it.copy(showRecents = false) }
+                true
+            }
+            state.activeApp == null && state.isAppDrawerOpen -> {
+                _uiState.update { it.copy(isAppDrawerOpen = false) }
                 true
             }
             state.activeApp == PhoneAppId.MESSAGES && state.activeThreadId != null -> {

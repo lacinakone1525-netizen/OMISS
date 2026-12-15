@@ -84,6 +84,27 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import kotlin.math.roundToInt
 
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+
+private val HOME_FAVORITE_APPS = listOf(
+    PhoneAppId.CAMERA,
+    PhoneAppId.RECORDER,
+    PhoneAppId.STORE,
+    PhoneAppId.FILES,
+    PhoneAppId.NOTES,
+    PhoneAppId.WEB_APP,
+    PhoneAppId.HARDWARE,
+    PhoneAppId.SETTINGS,
+)
+
 private val WORK_SPACE_APPS = listOf(
     PhoneAppId.FILES,
     PhoneAppId.CONTACTS,
@@ -104,6 +125,27 @@ private val PRIVATE_SPACE_APPS = listOf(
     PhoneAppId.SETTINGS,
 )
 
+private enum class DrawerCategory(val label: String) {
+    ALL("Toutes"),
+    SYSTEM("Système & Outils"),
+    MEDIA_COMMS("Médias & Coms"),
+    VIRTUAL("Play Store"),
+}
+
+private val SYSTEM_APP_IDS = setOf(
+    PhoneAppId.SETTINGS,
+    PhoneAppId.MEMORY,
+    PhoneAppId.HARDWARE,
+    PhoneAppId.FILES,
+    PhoneAppId.STORE,
+    PhoneAppId.CALCULATOR,
+    PhoneAppId.CLOCK,
+    PhoneAppId.CALENDAR,
+    PhoneAppId.TASKS,
+    PhoneAppId.NOTES,
+    PhoneAppId.VAULT,
+)
+
 @Composable
 fun LauncherHomeScreen(
     uiState: PhoneUiState,
@@ -120,15 +162,17 @@ fun LauncherHomeScreen(
     onPrivateSpaceBiometricUnlock: () -> Unit = {},
     onVirtualAppClick: (VirtualInstalledApp) -> Unit = {},
     onOpenStore: () -> Unit = {},
+    onOpenAppDrawer: () -> Unit = {},
+    onCloseAppDrawer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val unreadMessages = uiState.messageThreads.sumOf { it.unreadCount }
-    val gridApps = PhoneAppId.entries.filter { !it.isDockApp }
     val dockApps = PhoneAppId.entries.filter { it.isDockApp }
     val currentTrack = uiState.tracks[uiState.currentTrackIndex]
+    val totalAllAppsCount = PhoneAppId.entries.size + uiState.installedVirtualApps.size
 
     val activeSpaceApps = when (uiState.activeSpace) {
-        PhoneSpace.PERSONAL -> gridApps
+        PhoneSpace.PERSONAL -> HOME_FAVORITE_APPS
         PhoneSpace.WORK -> WORK_SPACE_APPS
         PhoneSpace.PRIVATE -> PRIVATE_SPACE_APPS
     }
@@ -568,6 +612,48 @@ fun LauncherHomeScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
+            // App Drawer Handle (tap or swipe up to open All Apps)
+            if (uiState.activeSpace == PhoneSpace.PERSONAL) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures { _, dragAmount ->
+                                if (dragAmount < -18f) onOpenAppDrawer()
+                            }
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenAppDrawer)
+                        .testTag("open_app_drawer_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Toutes les applications ($totalAllAppsCount)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Ouvrir le tiroir d'applications",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
             // Signature Badge: Conçu par KONE LACINA
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -599,11 +685,16 @@ fun LauncherHomeScreen(
                 }
             }
 
-            // Frosted Glass Dock
+            // Frosted Glass Dock (Swipe up from Dock also opens App Drawer)
             Surface(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { _, dragAmount ->
+                            if (dragAmount < -20f) onOpenAppDrawer()
+                        }
+                    },
                 shape = RoundedCornerShape(28.dp),
                 color = Color.White.copy(alpha = 0.18f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
@@ -626,6 +717,294 @@ fun LauncherHomeScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Slide-up All Apps Drawer (Tiroir d'applications)
+        AnimatedVisibility(
+            visible = uiState.isAppDrawerOpen,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(220)),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(180)),
+        ) {
+            AppDrawerOverlay(
+                uiState = uiState,
+                unreadMessages = unreadMessages,
+                onAppClick = onAppClick,
+                onVirtualAppClick = onVirtualAppClick,
+                onOpenStore = onOpenStore,
+                onDismiss = onCloseAppDrawer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppDrawerOverlay(
+    uiState: PhoneUiState,
+    unreadMessages: Int,
+    onAppClick: (PhoneAppId) -> Unit,
+    onVirtualAppClick: (VirtualInstalledApp) -> Unit,
+    onOpenStore: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var drawerQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(DrawerCategory.ALL) }
+
+    val matchingNativeApps = remember(drawerQuery, selectedCategory) {
+        val base = when (selectedCategory) {
+            DrawerCategory.ALL -> PhoneAppId.entries
+            DrawerCategory.SYSTEM -> PhoneAppId.entries.filter { it in SYSTEM_APP_IDS }
+            DrawerCategory.MEDIA_COMMS -> PhoneAppId.entries.filter { it !in SYSTEM_APP_IDS }
+            DrawerCategory.VIRTUAL -> emptyList()
+        }
+        val clean = drawerQuery.trim()
+        if (clean.isEmpty()) base else base.filter { it.title.contains(clean, ignoreCase = true) }
+    }
+
+    val matchingVirtualApps = remember(drawerQuery, selectedCategory, uiState.installedVirtualApps) {
+        if (selectedCategory == DrawerCategory.SYSTEM) {
+            emptyList()
+        } else {
+            val clean = drawerQuery.trim()
+            if (clean.isEmpty()) {
+                uiState.installedVirtualApps
+            } else {
+                uiState.installedVirtualApps.filter {
+                    it.name.contains(clean, ignoreCase = true) ||
+                        it.category.contains(clean, ignoreCase = true)
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xF5100F1E), Color(0xFA14182B), Color(0xFC0A0D16)),
+                ),
+            )
+            .testTag("app_drawer_overlay"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Drag/Close Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color(0xFFFBBF24))
+                    Text(
+                        text = "Tiroir d'applications",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("close_app_drawer_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Fermer le tiroir",
+                        tint = Color.White,
+                    )
+                }
+            }
+
+            // Drawer Search Bar
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = Color.White.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (drawerQuery.isEmpty()) {
+                            Text(
+                                text = "Rechercher dans toutes les applications…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.6f),
+                            )
+                        }
+                        BasicTextField(
+                            value = drawerQuery,
+                            onValueChange = { drawerQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                            cursorBrush = SolidColor(Color(0xFFFBBF24)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("app_drawer_search_input"),
+                        )
+                    }
+                    if (drawerQuery.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Effacer",
+                            tint = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { drawerQuery = "" },
+                        )
+                    }
+                }
+            }
+
+            // Category Filter Chips
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(DrawerCategory.entries) { cat ->
+                    val selected = cat == selectedCategory
+                    val label = if (cat == DrawerCategory.VIRTUAL) {
+                        "${cat.label} (${uiState.installedVirtualApps.size})"
+                    } else cat.label
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.11f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { selectedCategory = cat },
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (selected) Color(0xFF151321) else Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+
+            // Scrollable All Apps Grid
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                if (matchingNativeApps.isNotEmpty()) {
+                    Text(
+                        text = "Applications OMISSI (${matchingNativeApps.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.72f),
+                    )
+                    LauncherAppGrid(
+                        apps = matchingNativeApps,
+                        unreadMessages = unreadMessages,
+                        showWorkBadge = false,
+                        showPrivateBadge = false,
+                        onAppClick = onAppClick,
+                    )
+                }
+
+                if (matchingVirtualApps.isNotEmpty()) {
+                    Text(
+                        text = "Applications installées (${matchingVirtualApps.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFF34D399),
+                    )
+                    val vRows = matchingVirtualApps.chunked(4)
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        vRows.forEach { rowApps ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowApps.forEach { vApp ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onVirtualAppClick(vApp) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color(vApp.accentColorArgb))
+                                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = vApp.iconLetter,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = Color.White,
+                                            )
+                                        }
+                                        Text(
+                                            text = vApp.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                                repeat(4 - rowApps.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (matchingNativeApps.isEmpty() && matchingVirtualApps.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Aucune application trouvée.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.72f),
+                        )
+                        FilledTonalButton(onClick = onOpenStore) {
+                            Text("Rechercher sur Play Store")
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onOpenStore,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color(0xFF061B12)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize(),
+            ) {
+                Text("Télécharger d'autres applications (Play Store)")
             }
         }
     }

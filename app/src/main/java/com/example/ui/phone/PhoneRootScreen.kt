@@ -75,7 +75,12 @@ fun PhoneRootScreen(
         uiState.isQuickSettingsOpen ||
         uiState.isDarkTheme
 
-    BackHandler(enabled = uiState.activeApp != null || uiState.showRecents || uiState.isQuickSettingsOpen) {
+    BackHandler(
+        enabled = uiState.activeApp != null ||
+            uiState.showRecents ||
+            uiState.isQuickSettingsOpen ||
+            uiState.isAppDrawerOpen,
+    ) {
         viewModel.handleSystemBack()
     }
 
@@ -138,6 +143,8 @@ fun PhoneRootScreen(
                             onPrivateSpaceBiometricUnlock = viewModel::unlockPrivateSpaceWithBiometrics,
                             onVirtualAppClick = viewModel::openVirtualApp,
                             onOpenStore = { viewModel.openApp(PhoneAppId.STORE) },
+                            onOpenAppDrawer = viewModel::openAppDrawer,
+                            onCloseAppDrawer = viewModel::closeAppDrawer,
                         )
 
                         PhoneAppId.VAULT -> AppVaultScreen(
@@ -278,6 +285,7 @@ fun PhoneRootScreen(
                             onBrightnessChange = viewModel::setBrightness,
                             onSelectSpace = viewModel::selectSpace,
                             onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
+                            onOpenDiagnostics = { viewModel.openApp(PhoneAppId.HARDWARE) },
                             onCheckForUpdates = { viewModel.checkForAppUpdates(silent = false) },
                             onVerifyAndUpdatePin = viewModel::verifyAndUpdateVaultPin,
                             onSignOut = onSignOut,
@@ -293,9 +301,20 @@ fun PhoneRootScreen(
                             onOpenFilesApp = { viewModel.openApp(PhoneAppId.FILES) },
                             onOpenCameraApp = { viewModel.openApp(PhoneAppId.CAMERA) },
                             onOpenVoiceApp = { viewModel.openApp(PhoneAppId.RECORDER) },
+                            onOpenDiagnostics = { viewModel.openApp(PhoneAppId.HARDWARE) },
                             onToggleCloudProvider = viewModel::toggleCloudProvider,
                             onOpenCloudProvider = viewModel::openCloudPortal,
                             onDismissCloudError = viewModel::dismissCloudError,
+                        )
+
+                        PhoneAppId.HARDWARE -> DeviceDiagnosticsScreen(
+                            uiState = uiState,
+                            onRefreshTelemetry = viewModel::refreshHardwareAndVirtualStorage,
+                            onToggleFlashlight = viewModel::toggleFlashlight,
+                            onOpenCamera = { viewModel.openApp(PhoneAppId.CAMERA) },
+                            onOpenVoiceStudio = { viewModel.openApp(PhoneAppId.RECORDER) },
+                            onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
+                            onCheckUpdates = { viewModel.checkForAppUpdates(silent = false) },
                         )
 
                         PhoneAppId.CALCULATOR -> CalculatorAppScreen(

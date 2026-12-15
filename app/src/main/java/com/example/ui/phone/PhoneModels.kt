@@ -24,6 +24,7 @@ enum class PhoneAppId(
     TASKS("Tâches"),
     SETTINGS("Paramètres"),
     MEMORY("Mémoire"),
+    HARDWARE("Matériel & OS"),
     STORE("Play Store"),
     WEB_APP("OMISSI Web"),
 }
@@ -231,6 +232,7 @@ data class PhoneUiState(
     val recentApps: List<PhoneAppId> = emptyList(),
     val showRecents: Boolean = false,
     val isQuickSettingsOpen: Boolean = false,
+    val isAppDrawerOpen: Boolean = false,
     val isScreenLocked: Boolean = false,
     val searchQuery: String = "",
     val currentTimeText: String = "09:41",

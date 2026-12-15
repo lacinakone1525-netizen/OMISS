@@ -102,6 +102,7 @@ fun SettingsAppScreen(
     onBrightnessChange: (Float) -> Unit,
     onSelectSpace: (PhoneSpace) -> Unit,
     onOpenMemory: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onVerifyAndUpdatePin: (String, String) -> Boolean = { _, _ -> false },
     onSignOut: () -> Unit = {},
@@ -646,6 +647,9 @@ fun SettingsAppScreen(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                 ),
+                modifier = Modifier
+                    .clickable(onClick = onOpenDiagnostics)
+                    .testTag("settings_about_diagnostics_card"),
             ) {
                 Row(
                     modifier = Modifier
@@ -655,19 +659,24 @@ fun SettingsAppScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(Icons.Rounded.Info, contentDescription = null)
-                    Column {
-                        Text("À propos du téléphone", style = MaterialTheme.typography.titleMedium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("À propos, Composants & Capteurs", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = stringResource(R.string.signature_credit),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.secondary,
                         )
                         Text(
-                            text = "Android 15 • Interface OMISSI OS • ${uiState.appVersionLabel}",
+                            text = "${uiState.physicalTelemetry.hardwareSpecs.socName} • Android ${uiState.physicalTelemetry.hardwareSpecs.androidVersionRelease} • ${uiState.appVersionLabel}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Text(
+                        text = "Inspecter →",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
                 }
             }
         }

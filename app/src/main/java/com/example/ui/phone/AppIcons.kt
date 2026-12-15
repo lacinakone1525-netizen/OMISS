@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
@@ -475,6 +476,17 @@ fun AppIconArtwork(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.Memory, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
+                }
+            }
+
+            PhoneAppId.HARDWARE -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF4338CA)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.DeveloperBoard, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
                 }
             }
 

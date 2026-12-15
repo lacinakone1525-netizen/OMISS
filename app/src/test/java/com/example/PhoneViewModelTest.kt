@@ -75,7 +75,14 @@ class PhoneViewModelTest {
     @Test
     fun `opening app updates recents and back returns home`() {
         val vm = PhoneViewModel()
+        vm.openAppDrawer()
+        assertTrue(vm.uiState.value.isAppDrawerOpen)
+        assertTrue(vm.handleSystemBack())
+        assertFalse(vm.uiState.value.isAppDrawerOpen)
+
+        vm.openAppDrawer()
         vm.openApp(PhoneAppId.MESSAGES)
+        assertFalse(vm.uiState.value.isAppDrawerOpen)
         assertEquals(PhoneAppId.MESSAGES, vm.uiState.value.activeApp)
         assertTrue(vm.uiState.value.recentApps.contains(PhoneAppId.MESSAGES))
 
@@ -515,6 +522,14 @@ class PhoneViewModelTest {
             val imported = vm.importContactPerson("Awa Traoré", "+225 07 11 22 33 44")
             assertNotNull(imported)
             assertTrue(vm.uiState.value.contacts.any { it.name == "Awa Traoré" })
+
+            // 5. SmartphoneHardwareSpecs propagates and Hardware diagnostics screen opens/returns cleanly
+            assertEquals("Snapdragon Test SoC", vm.uiState.value.physicalTelemetry.hardwareSpecs.socName)
+            assertEquals(18, vm.uiState.value.physicalTelemetry.hardwareSpecs.sensorCount)
+            vm.openApp(PhoneAppId.HARDWARE)
+            assertEquals(PhoneAppId.HARDWARE, vm.uiState.value.activeApp)
+            assertTrue(vm.handleSystemBack())
+            assertNull(vm.uiState.value.activeApp)
         } finally {
             store.clear()
             kotlinx.coroutines.Dispatchers.resetMain()
@@ -548,6 +563,13 @@ private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {
         hasFlashlight = true,
         isBiometricReady = true,
         isLiveHardware = true,
+        hardwareSpecs = com.example.device.SmartphoneHardwareSpecs(
+            socName = "Snapdragon Test SoC",
+            cpuCores = 8,
+            sensorCount = 18,
+            hasNfcHardware = true,
+            isStorageEncrypted = true,
+        ),
     )
 
     override fun setTorchEnabled(enabled: Boolean): Boolean {

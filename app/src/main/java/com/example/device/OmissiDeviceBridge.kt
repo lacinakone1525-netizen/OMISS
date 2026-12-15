@@ -1,6 +1,8 @@
 package com.example.device
 
 import android.app.ActivityManager
+import android.app.KeyguardManager
+import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -8,23 +10,33 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.hardware.ConsumerIrManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.nfc.NfcAdapter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Environment
 import android.os.StatFs
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.ContactsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.telephony.TelephonyManager
+import android.view.Display
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -36,6 +48,53 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class SmartphoneHardwareSpecs(
+    val deviceManufacturer: String = "OMISSI",
+    val deviceModel: String = "OMISSI Phone",
+    val socName: String = "SoC ARM64",
+    val hardwareBoard: String = "omissi-board",
+    val cpuCores: Int = 8,
+    val supportedAbis: String = "arm64-v8a",
+    val hasSecondaryStorage: Boolean = false,
+    val secondaryStorageLabel: String = "Aucune carte SD détectée",
+    val batteryTempCelsius: Float? = null,
+    val batteryVoltageMv: Int? = null,
+    val batteryTechnology: String = "Li-ion",
+    val chargeSourceLabel: String = "Batterie",
+    val batteryHealthLabel: String = "Bon état",
+    val screenResolutionPx: String = "1080 × 2400 px",
+    val screenDensityDpi: Int = 420,
+    val refreshRateHz: Int = 60,
+    val hasFingerprintHardware: Boolean = false,
+    val hasVibratorHardware: Boolean = true,
+    val totalCameraCount: Int = 2,
+    val backCameraCount: Int = 1,
+    val frontCameraCount: Int = 1,
+    val hasAudioOutput: Boolean = true,
+    val hasWifiHardware: Boolean = true,
+    val hasBluetoothHardware: Boolean = true,
+    val hasTelephonyModem: Boolean = true,
+    val networkOperatorLabel: String = "Non détecté",
+    val hasNfcHardware: Boolean = false,
+    val isNfcEnabled: Boolean = false,
+    val hasGpsHardware: Boolean = true,
+    val hasIrBlaster: Boolean = false,
+    val hasUwbHardware: Boolean = false,
+    val hasUsbHostOtg: Boolean = false,
+    val androidVersionRelease: String = "15",
+    val sdkInt: Int = 35,
+    val kernelVersion: String = "Linux",
+    val bootloaderVersion: String = "Vérifié",
+    val securityPatchLevel: String = "À jour",
+    val buildDisplay: String = "OMISSI OS",
+    val isStorageEncrypted: Boolean = true,
+    val encryptionLabel: String = "Chiffrement actif",
+    val hasStrongBoxTee: Boolean = false,
+    val isDeviceSecureLock: Boolean = false,
+    val sensorCount: Int = 0,
+    val detectedSensorNames: List<String> = emptyList(),
+)
 
 data class PhysicalDeviceTelemetry(
     val ramTotalGb: Float = 8.0f,
@@ -57,6 +116,7 @@ data class PhysicalDeviceTelemetry(
     val hasFlashlight: Boolean = true,
     val isBiometricReady: Boolean = false,
     val isLiveHardware: Boolean = false,
+    val hardwareSpecs: SmartphoneHardwareSpecs = SmartphoneHardwareSpecs(),
 )
 
 data class VirtualFileRecord(
@@ -166,6 +226,7 @@ class AndroidDeviceHardwareBridge(
         val hasMic = pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
         val hasFlash = pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) || findTorchCameraId() != null
         val bioReady = isDeviceBiometricReady(appContext)
+        val specs = collectHardwareSpecs(batterySticky, pm)
 
         return PhysicalDeviceTelemetry(
             ramTotalGb = ramTotalGb,
@@ -187,6 +248,156 @@ class AndroidDeviceHardwareBridge(
             hasFlashlight = hasFlash,
             isBiometricReady = bioReady,
             isLiveHardware = true,
+            hardwareSpecs = specs,
+        )
+    }
+
+    private fun collectHardwareSpecs(
+        batterySticky: Intent?,
+        pm: PackageManager,
+    ): SmartphoneHardwareSpecs {
+        val socName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val mfg = Build.SOC_MANUFACTURER.takeIf { it.isNotBlank() && it != Build.UNKNOWN }
+            val model = Build.SOC_MODEL.takeIf { it.isNotBlank() && it != Build.UNKNOWN }
+            listOfNotNull(mfg, model).joinToString(" ").ifBlank { Build.HARDWARE }
+        } else {
+            Build.HARDWARE
+        }
+
+        val externalDirs = runCatching { appContext.getExternalFilesDirs(null).filterNotNull() }.getOrDefault(emptyList())
+        val hasSd = externalDirs.size > 1
+        val sdLabel = if (hasSd) "Volume secondaire / microSD monté" else "Aucune carte SD détectée"
+
+        val tempTenths = batterySticky?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        val tempC = if (tempTenths != Int.MIN_VALUE && tempTenths > -500 && tempTenths < 1500) tempTenths / 10f else null
+        val voltageRaw = batterySticky?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+        val voltageMv = voltageRaw.takeIf { it > 0 }
+        val tech = batterySticky?.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)?.takeIf { it.isNotBlank() } ?: "Li-ion"
+        val plugged = batterySticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val chargeSource = when {
+            (plugged and BatteryManager.BATTERY_PLUGGED_AC) != 0 -> "Chargeur secteur / USB-C"
+            (plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0 -> "Port USB"
+            (plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0 -> "Charge sans fil"
+            else -> "Sur batterie"
+        }
+        val healthCode = batterySticky?.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)
+            ?: BatteryManager.BATTERY_HEALTH_UNKNOWN
+        val healthLabel = when (healthCode) {
+            BatteryManager.BATTERY_HEALTH_GOOD -> "Bon état (protection active)"
+            BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Alerte surchauffe"
+            BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Surtension détectée"
+            BatteryManager.BATTERY_HEALTH_COLD -> "Température basse"
+            BatteryManager.BATTERY_HEALTH_DEAD -> "Batterie usée"
+            else -> "Normal"
+        }
+
+        val metrics = appContext.resources.displayMetrics
+        val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val refreshHz = runCatching { display?.refreshRate?.toInt() ?: 60 }.getOrDefault(60)
+        val resLabel = "${metrics.widthPixels} × ${metrics.heightPixels} px"
+
+        val vibrator = getLegacyOrModernVibrator(appContext)
+        val hasVibrator = runCatching { vibrator?.hasVibrator() == true }.getOrDefault(false)
+        val hasFingerprint = pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+
+        val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+        var totalCams = 0
+        var backCams = 0
+        var frontCams = 0
+        runCatching {
+            val ids = cm?.cameraIdList ?: emptyArray()
+            totalCams = ids.size
+            ids.forEach { id ->
+                when (cm?.getCameraCharacteristics(id)?.get(CameraCharacteristics.LENS_FACING)) {
+                    CameraCharacteristics.LENS_FACING_BACK -> backCams++
+                    CameraCharacteristics.LENS_FACING_FRONT -> frontCams++
+                }
+            }
+        }
+
+        val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        val opName = runCatching { tm?.networkOperatorName?.trim() }.getOrNull().orEmpty().ifBlank { "SIM non détectée" }
+
+        val nfcAdapter = runCatching { NfcAdapter.getDefaultAdapter(appContext) }.getOrNull()
+        val hasNfc = pm.hasSystemFeature(PackageManager.FEATURE_NFC) || nfcAdapter != null
+        val isNfcOn = runCatching { nfcAdapter?.isEnabled == true }.getOrDefault(false)
+
+        val irManager = appContext.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
+        val hasIr = pm.hasSystemFeature(PackageManager.FEATURE_CONSUMER_IR) ||
+            runCatching { irManager?.hasIrEmitter() == true }.getOrDefault(false)
+
+        val hasUwb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            pm.hasSystemFeature("android.hardware.uwb")
+        } else false
+
+        val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        @Suppress("DEPRECATION")
+        val encStatus = runCatching { dpm?.storageEncryptionStatus }.getOrNull()
+        val isEncrypted = encStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE ||
+            encStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER
+        val encLabel = when (encStatus) {
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER -> "Chiffrement FBE par utilisateur actif"
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE -> "Chiffrement matériel actif"
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_DEFAULT_KEY -> "Chiffrement actif (clé défaut)"
+            else -> "Chiffrement standard Android"
+        }
+
+        val hasStrongBox = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        } else false
+        val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isSecureLock = runCatching { km?.isDeviceSecure == true }.getOrDefault(false)
+
+        val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val allSensors = runCatching { sm?.getSensorList(Sensor.TYPE_ALL).orEmpty() }.getOrDefault(emptyList())
+        val sensorNames = allSensors.map { "${it.name} (${it.vendor})" }.distinct()
+
+        return SmartphoneHardwareSpecs(
+            deviceManufacturer = Build.MANUFACTURER.replaceFirstChar { it.uppercase() },
+            deviceModel = Build.MODEL,
+            socName = socName,
+            hardwareBoard = Build.BOARD,
+            cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+            supportedAbis = Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "arm64-v8a" },
+            hasSecondaryStorage = hasSd,
+            secondaryStorageLabel = sdLabel,
+            batteryTempCelsius = tempC,
+            batteryVoltageMv = voltageMv,
+            batteryTechnology = tech,
+            chargeSourceLabel = chargeSource,
+            batteryHealthLabel = healthLabel,
+            screenResolutionPx = resLabel,
+            screenDensityDpi = metrics.densityDpi,
+            refreshRateHz = refreshHz,
+            hasFingerprintHardware = hasFingerprint,
+            hasVibratorHardware = hasVibrator,
+            totalCameraCount = totalCams,
+            backCameraCount = backCams,
+            frontCameraCount = frontCams,
+            hasAudioOutput = pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT),
+            hasWifiHardware = pm.hasSystemFeature(PackageManager.FEATURE_WIFI),
+            hasBluetoothHardware = pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH),
+            hasTelephonyModem = pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY),
+            networkOperatorLabel = opName,
+            hasNfcHardware = hasNfc,
+            isNfcEnabled = isNfcOn,
+            hasGpsHardware = pm.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS),
+            hasIrBlaster = hasIr,
+            hasUwbHardware = hasUwb,
+            hasUsbHostOtg = pm.hasSystemFeature(PackageManager.FEATURE_USB_HOST),
+            androidVersionRelease = Build.VERSION.RELEASE ?: "Android",
+            sdkInt = Build.VERSION.SDK_INT,
+            kernelVersion = System.getProperty("os.version") ?: "Linux",
+            bootloaderVersion = Build.BOOTLOADER.takeIf { it.isNotBlank() && it != Build.UNKNOWN } ?: "Verrouillé / Vérifié",
+            securityPatchLevel = Build.VERSION.SECURITY_PATCH.takeIf { it.isNotBlank() } ?: "Standard",
+            buildDisplay = Build.DISPLAY.takeIf { it.isNotBlank() } ?: "OMISSI OS",
+            isStorageEncrypted = isEncrypted,
+            encryptionLabel = encLabel,
+            hasStrongBoxTee = hasStrongBox,
+            isDeviceSecureLock = isSecureLock,
+            sensorCount = allSensors.size,
+            detectedSensorNames = sensorNames,
         )
     }
 
@@ -854,6 +1065,34 @@ fun authenticateWithDeviceBiometrics(
             }
         },
     )
+}
+
+private fun getLegacyOrModernVibrator(context: Context): Vibrator? {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        vm?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
+}
+
+fun triggerHapticTestPulse(context: Context): Boolean {
+    val vibrator = getLegacyOrModernVibrator(context) ?: return false
+    if (!runCatching { vibrator.hasVibrator() }.getOrDefault(false)) return false
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createOneShot(140L, VibrationEffect.DEFAULT_AMPLITUDE))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(140L)
+        }
+        true
+    }.getOrDefault(false)
+}
+
+fun hasRuntimePermissionGranted(context: Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }
 
 fun formatBytesFr(bytes: Long): String {
