@@ -25,14 +25,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ui.web.WebAppScreen
 import com.example.update.AppUpdateStatus
 
 @Composable
@@ -80,15 +81,16 @@ fun PhoneRootScreen(
 
     BackHandler(
         enabled = isEdgePanelOpen ||
+            uiState.splitScreenSecondaryApp != null ||
             uiState.activeApp != null ||
             uiState.showRecents ||
             uiState.isQuickSettingsOpen ||
             uiState.isAppDrawerOpen,
     ) {
-        if (isEdgePanelOpen) {
-            isEdgePanelOpen = false
-        } else {
-            viewModel.handleSystemBack()
+        when {
+            isEdgePanelOpen -> isEdgePanelOpen = false
+            uiState.splitScreenSecondaryApp != null -> viewModel.closeSplitScreen()
+            else -> viewModel.handleSystemBack()
         }
     }
 
@@ -119,265 +121,132 @@ fun PhoneRootScreen(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                AnimatedContent(
-                    targetState = uiState.activeApp,
-                    transitionSpec = {
-                        if (targetState != null) {
-                            (scaleIn(
-                                initialScale = 0.84f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            ) + fadeIn(tween(240))) togetherWith
-                                (scaleOut(targetScale = 0.94f, animationSpec = tween(180)) + fadeOut(tween(180)))
-                        } else {
-                            (scaleIn(initialScale = 1.04f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
-                                (scaleOut(targetScale = 0.86f, animationSpec = tween(200)) + fadeOut(tween(180)))
+                val secondarySplitApp = uiState.splitScreenSecondaryApp
+                val primaryApp = uiState.activeApp
+
+                if (primaryApp != null && secondarySplitApp != null) {
+                    // Samsung One UI Multi-Window (Écran scindé)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
+                            PhoneAppPane(
+                                appId = primaryApp,
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onSignOut = onSignOut,
+                                onShareVoiceNote = { pendingShareVoiceFile = it },
+                            )
                         }
-                    },
-                    label = "phone_app_launch_transition",
-                ) { activeApp ->
-                    when (activeApp) {
-                        null -> LauncherHomeScreen(
-                            uiState = uiState,
-                            onAppClick = viewModel::openApp,
-                            onSearchQueryChange = viewModel::updateSearchQuery,
-                            onToggleMusicPlay = viewModel::toggleMusicPlay,
-                            onNextTrack = viewModel::nextTrack,
-                            onSelectSpace = viewModel::selectSpace,
-                            onToggleWorkProfilePaused = viewModel::toggleWorkProfilePaused,
-                            onPrivateSpaceDigit = viewModel::enterPrivateSpaceDigit,
-                            onPrivateSpaceBackspace = viewModel::backspacePrivateSpacePin,
-                            onPrivateSpaceClear = viewModel::clearPrivateSpacePin,
-                            onLockPrivateSpace = viewModel::lockPrivateSpace,
-                            onPrivateSpaceBiometricUnlock = viewModel::unlockPrivateSpaceWithBiometrics,
-                            onVirtualAppClick = viewModel::openVirtualApp,
-                            onOpenStore = { viewModel.openApp(PhoneAppId.STORE) },
-                            onOpenAppDrawer = viewModel::openAppDrawer,
-                            onCloseAppDrawer = viewModel::closeAppDrawer,
-                        )
 
-                        PhoneAppId.VAULT -> AppVaultScreen(
-                            uiState = uiState,
-                            onDigitPress = viewModel::enterVaultDigit,
-                            onBackspace = viewModel::backspaceVaultPin,
-                            onClear = viewModel::clearVaultPin,
-                            onLock = viewModel::lockVault,
-                            onUpdatePin = viewModel::updateVaultPin,
-                            onAddSecret = viewModel::addVaultSecret,
-                            onBiometricUnlock = viewModel::unlockVaultWithBiometrics,
-                        )
-
-                        PhoneAppId.MESSAGES -> MessagesAppScreen(
-                            uiState = uiState,
-                            onOpenThread = viewModel::openThread,
-                            onCloseThread = viewModel::closeThread,
-                            onSendMessage = viewModel::sendMessage,
-                            onNewChat = { name, phone -> viewModel.openNewChatThread(name, phone) },
-                            onAttachVirtualFile = { threadId, file -> viewModel.shareVirtualFileToThread(threadId, file) },
-                            onOpenAttachment = viewModel::openAttachmentInOmissi,
-                            onImportPhysicalUris = viewModel::importPhysicalUris,
-                            onReceiveCloudCode = viewModel::receiveCloudShareCode,
-                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
-                        )
-
-                        PhoneAppId.PHONE -> PhoneAppScreen(
-                            uiState = uiState,
-                            onAppendDigit = viewModel::appendDialDigit,
-                            onBackspace = viewModel::backspaceDialDigit,
-                            onStartCall = viewModel::startCall,
-                            onEndCall = viewModel::endCall,
-                            onSetDialNumber = viewModel::setDialNumber,
-                        )
-
-                        PhoneAppId.GALLERY -> GalleryAppScreen(
-                            uiState = uiState,
-                            onOpenPhoto = viewModel::openPhoto,
-                            onClosePhoto = viewModel::closePhoto,
-                            onImportPhotos = viewModel::importPhysicalUris,
-                            onDeletePhoto = viewModel::deleteFile,
-                            onExportPhoto = viewModel::exportVirtualFile,
-                            onShareToThread = { threadId, file, note -> viewModel.shareVirtualFileToThread(threadId, file, note) },
-                            onShareToNewRecipient = { name, phone, file, note ->
-                                val tid = viewModel.openNewChatThread(name, phone)
-                                if (tid != null) viewModel.shareVirtualFileToThread(tid, file, note)
-                            },
-                            onShareToVault = viewModel::shareVirtualFileToVault,
-                            onCreateCloudShareCode = viewModel::createCloudShareCode,
-                            onClearShareCode = viewModel::clearLastShareCode,
-                            onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
-                        )
-
-                        PhoneAppId.CAMERA -> CameraAppScreen(
-                            latestPhoto = uiState.galleryPhotos.firstOrNull(),
-                            onCreatePhotoFile = viewModel::createPhotoOutputFile,
-                            onPhotoCaptured = viewModel::registerCapturedPhotoFile,
-                            onFallbackCapture = viewModel::capturePhoto,
-                            onImportFromPhone = viewModel::importPhysicalUris,
-                            onOpenGallery = { viewModel.openApp(PhoneAppId.GALLERY) },
-                        )
-
-                        PhoneAppId.RECORDER -> VoiceStudioScreen(
-                            uiState = uiState,
-                            onCreateAudioFile = viewModel::createAudioOutputFile,
-                            onSaveAudioRecording = viewModel::registerAudioRecording,
-                            onDeleteVoiceNote = viewModel::deleteFile,
-                            onExportVoiceNote = viewModel::exportVirtualFile,
-                            onSaveDictationAsNote = viewModel::addNote,
-                            onShareVoiceNoteInOmissi = { note ->
-                                pendingShareVoiceFile = uiState.files.find { it.id == note.id } ?: FileEntry(
-                                    id = note.id,
-                                    name = "${note.title}.m4a",
-                                    category = "Audio",
-                                    sizeLabel = note.sizeLabel,
-                                    dateLabel = note.dateLabel,
-                                    localPath = note.localPath,
-                                    mimeType = "audio/mp4",
-                                    durationSec = note.durationSec,
-                                    isVirtualDeviceFile = true,
+                        Surface(
+                            color = Color(0xFF0E1525),
+                            border = BorderStroke(1.dp, Color(0xFF0381FE).copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .testTag("galaxy_split_divider"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${primaryApp.title} • ${secondarySplitApp.title}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFF7CC4FF),
                                 )
-                            },
-                        )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = viewModel::swapSplitScreen,
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.SwapVert, contentDescription = "Permuter", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = viewModel::closeSplitScreen,
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.OpenInFull, contentDescription = "Plein écran", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = viewModel::goHome,
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Fermer l'écran scindé", tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
 
-                        PhoneAppId.MUSIC -> MusicAppScreen(
-                            uiState = uiState,
-                            onTogglePlay = viewModel::toggleMusicPlay,
-                            onNext = viewModel::nextTrack,
-                            onPrev = viewModel::prevTrack,
-                            onSeek = viewModel::seekMusic,
-                        )
-
-                        PhoneAppId.WEATHER -> WeatherAppScreen()
-
-                        PhoneAppId.FILES -> FilesAppScreen(
-                            uiState = uiState,
-                            onCleanCache = viewModel::cleanStorageCache,
-                            onDeleteFile = viewModel::deleteFile,
-                            onAddFile = viewModel::addFile,
-                            onImportPhysicalUris = viewModel::importPhysicalUris,
-                            onExportFile = viewModel::exportVirtualFile,
-                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
-                            onOpenCamera = { viewModel.openApp(PhoneAppId.CAMERA) },
-                            onOpenRecorder = { viewModel.openApp(PhoneAppId.RECORDER) },
-                            onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.CLOUD) },
-                            onUploadToPersonalCloud = viewModel::uploadVirtualFileToPersonalCloud,
-                            onShareToThread = { threadId, file, note -> viewModel.shareVirtualFileToThread(threadId, file, note) },
-                            onShareToNewRecipient = { name, phone, file, note ->
-                                val tid = viewModel.openNewChatThread(name, phone)
-                                if (tid != null) viewModel.shareVirtualFileToThread(tid, file, note)
-                            },
-                            onShareToVault = viewModel::shareVirtualFileToVault,
-                            onCreateCloudShareCode = viewModel::createCloudShareCode,
-                            onReceiveCloudCode = viewModel::receiveCloudShareCode,
-                            onClearShareCode = viewModel::clearLastShareCode,
-                        )
-
-                        PhoneAppId.CONTACTS -> ContactsAppScreen(
-                            uiState = uiState,
-                            onCallContact = { contact -> viewModel.startCall(contact.phone, contact.name) },
-                            onMessageContact = viewModel::openChatWithContact,
-                            onImportPhoneContact = { name, phone -> viewModel.importContactPerson(name, phone) },
-                        )
-
-                        PhoneAppId.CALENDAR -> CalendarAppScreen()
-
-                        PhoneAppId.TASKS -> TasksAppScreen(
-                            uiState = uiState,
-                            onToggleTask = viewModel::toggleTask,
-                            onAddTask = viewModel::addTask,
-                            onDeleteTask = viewModel::deleteTask,
-                        )
-
-                        PhoneAppId.SETTINGS -> SettingsAppScreen(
-                            uiState = uiState,
-                            onToggleWifi = viewModel::toggleWifi,
-                            onToggleBluetooth = viewModel::toggleBluetooth,
-                            onToggleDarkTheme = viewModel::toggleDarkTheme,
-                            onBrightnessChange = viewModel::setBrightness,
-                            onSelectSpace = viewModel::selectSpace,
-                            onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
-                            onOpenDiagnostics = { viewModel.openApp(PhoneAppId.HARDWARE) },
-                            onCheckForUpdates = { viewModel.checkForAppUpdates(silent = false) },
-                            onVerifyAndUpdatePin = viewModel::verifyAndUpdateVaultPin,
-                            onSignOut = onSignOut,
-                        )
-
-                        PhoneAppId.MEMORY -> AppMemoryScreen(
-                            uiState = uiState,
-                            onOptimizeMemory = viewModel::optimizeMemory,
-                            onCleanCache = viewModel::cleanStorageCache,
-                            onStopProcess = viewModel::stopMemoryProcess,
-                            onRefreshTelemetry = viewModel::refreshHardwareAndVirtualStorage,
-                            onImportPhysicalUris = viewModel::importPhysicalUris,
-                            onOpenFilesApp = { viewModel.openApp(PhoneAppId.FILES) },
-                            onOpenPersonalCloud = { viewModel.openApp(PhoneAppId.CLOUD) },
-                            onOpenCameraApp = { viewModel.openApp(PhoneAppId.CAMERA) },
-                            onOpenVoiceApp = { viewModel.openApp(PhoneAppId.RECORDER) },
-                            onOpenDiagnostics = { viewModel.openApp(PhoneAppId.HARDWARE) },
-                            onToggleCloudProvider = viewModel::toggleCloudProvider,
-                            onOpenCloudProvider = viewModel::openCloudPortal,
-                            onDismissCloudError = viewModel::dismissCloudError,
-                        )
-
-                        PhoneAppId.CLOUD -> PersonalCloudScreen(
-                            uiState = uiState,
-                            onUploadPhysicalUris = viewModel::uploadPhysicalUrisToPersonalCloud,
-                            onUploadVirtualFile = viewModel::uploadVirtualFileToPersonalCloud,
-                            onCreateCloudDocument = viewModel::createAndUploadTextNoteToCloud,
-                            onDownloadToDevice = viewModel::downloadPersonalCloudFileToDevice,
-                            onDeleteCloudFile = viewModel::deletePersonalCloudFile,
-                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
-                            onOpenFilesApp = { viewModel.openApp(PhoneAppId.FILES) },
-                            onConfigureSelfHostedServer = viewModel::configureSelfHostedServer,
-                            onToggleSelfHostedServer = viewModel::toggleSelfHostedServer,
-                            onRefreshSelfHostedCloud = { viewModel.refreshSelfHostedCloud(silent = false) },
-                        )
-
-                        PhoneAppId.HARDWARE -> DeviceDiagnosticsScreen(
-                            uiState = uiState,
-                            onRefreshTelemetry = viewModel::refreshHardwareAndVirtualStorage,
-                            onToggleFlashlight = viewModel::toggleFlashlight,
-                            onOpenCamera = { viewModel.openApp(PhoneAppId.CAMERA) },
-                            onOpenVoiceStudio = { viewModel.openApp(PhoneAppId.RECORDER) },
-                            onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
-                            onCheckUpdates = { viewModel.checkForAppUpdates(silent = false) },
-                        )
-
-                        PhoneAppId.CALCULATOR -> CalculatorAppScreen(
-                            uiState = uiState,
-                            onKeyPress = viewModel::onCalcKey,
-                        )
-
-                        PhoneAppId.NOTES -> NotesAppScreen(
-                            uiState = uiState,
-                            onAddNote = viewModel::addNote,
-                            onDeleteNote = viewModel::deleteNote,
-                        )
-
-                        PhoneAppId.CLOCK -> ClockAppScreen(
-                            uiState = uiState,
-                            onToggleAlarm = viewModel::toggleAlarm,
-                            onToggleStopwatch = viewModel::toggleStopwatch,
-                            onResetStopwatch = viewModel::resetStopwatch,
-                        )
-
-                        PhoneAppId.STORE -> OmissiStoreScreen(
-                            uiState = uiState,
-                            onInstallCatalogApp = viewModel::installVirtualApp,
-                            onInstallCustomApp = viewModel::installCustomVirtualApp,
-                            onUninstallApp = viewModel::uninstallVirtualApp,
-                            onOpenVirtualApp = viewModel::openVirtualApp,
-                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
-                        )
-
-                        PhoneAppId.WEB_APP -> WebAppScreen(
-                            includeSystemBarsPadding = false,
-                            initialUrl = uiState.webLaunchUrl,
-                            initialTitle = uiState.webLaunchTitle,
-                            isPortalMode = uiState.webPortalMode,
-                            onExitToMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
+                            PhoneAppPane(
+                                appId = secondarySplitApp,
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onSignOut = onSignOut,
+                                onShareVoiceNote = { pendingShareVoiceFile = it },
+                            )
+                        }
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = primaryApp,
+                        transitionSpec = {
+                            if (targetState != null) {
+                                (scaleIn(
+                                    initialScale = 0.84f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                ) + fadeIn(tween(240))) togetherWith
+                                    (scaleOut(targetScale = 0.94f, animationSpec = tween(180)) + fadeOut(tween(180)))
+                            } else {
+                                (scaleIn(initialScale = 1.04f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
+                                    (scaleOut(targetScale = 0.86f, animationSpec = tween(200)) + fadeOut(tween(180)))
+                            }
+                        },
+                        label = "phone_app_launch_transition",
+                    ) { activeApp ->
+                        if (activeApp == null) {
+                            LauncherHomeScreen(
+                                uiState = uiState,
+                                onAppClick = viewModel::openApp,
+                                onSearchQueryChange = viewModel::updateSearchQuery,
+                                onToggleMusicPlay = viewModel::toggleMusicPlay,
+                                onNextTrack = viewModel::nextTrack,
+                                onSelectSpace = viewModel::selectSpace,
+                                onToggleWorkProfilePaused = viewModel::toggleWorkProfilePaused,
+                                onPrivateSpaceDigit = viewModel::enterPrivateSpaceDigit,
+                                onPrivateSpaceBackspace = viewModel::backspacePrivateSpacePin,
+                                onPrivateSpaceClear = viewModel::clearPrivateSpacePin,
+                                onLockPrivateSpace = viewModel::lockPrivateSpace,
+                                onPrivateSpaceBiometricUnlock = viewModel::unlockPrivateSpaceWithBiometrics,
+                                onVirtualAppClick = viewModel::openVirtualApp,
+                                onOpenStore = { viewModel.openApp(PhoneAppId.STORE) },
+                                onOpenAppDrawer = viewModel::openAppDrawer,
+                                onCloseAppDrawer = viewModel::closeAppDrawer,
+                                onOpenQuickSettings = viewModel::toggleQuickSettings,
+                            )
+                        } else {
+                            PhoneAppPane(
+                                appId = activeApp,
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onSignOut = onSignOut,
+                                onShareVoiceNote = { pendingShareVoiceFile = it },
+                            )
+                        }
                     }
                 }
 
@@ -468,6 +337,11 @@ fun PhoneRootScreen(
                         ramUsedMb = uiState.ramUsedMb,
                         ramTotalGb = uiState.ramTotalGb,
                         onSelectApp = viewModel::openApp,
+                        onOpenSplitWithApp = { app ->
+                            val fallbackPartner = uiState.recentApps.firstOrNull { it != app }
+                                ?: if (app == PhoneAppId.NOTES) PhoneAppId.CALCULATOR else PhoneAppId.NOTES
+                            viewModel.openSplitScreen(app, fallbackPartner)
+                        },
                         onCloseApp = viewModel::closeRecentApp,
                         onClearAll = viewModel::clearAllRecents,
                         onOptimizeMemory = viewModel::optimizeMemory,
@@ -494,6 +368,12 @@ fun PhoneRootScreen(
                         onSelectSpace = viewModel::selectSpace,
                         onOpenThread = viewModel::openThread,
                         onDismiss = viewModel::closeQuickSettings,
+                        onToggleAutoRotate = viewModel::toggleAutoRotate,
+                        onTogglePowerSaving = viewModel::togglePowerSaving,
+                        onToggleAod = viewModel::toggleAod,
+                        onSelectGalaxyMode = viewModel::setGalaxyMode,
+                        onToggleMusicPlay = viewModel::toggleMusicPlay,
+                        onNextTrack = viewModel::nextTrack,
                     )
                 }
 
@@ -517,8 +397,14 @@ fun PhoneRootScreen(
                     GalaxyEdgePanelOverlay(
                         uiState = uiState,
                         onOpenApp = viewModel::openApp,
+                        onOpenSplitScreen = viewModel::openSplitScreen,
+                        onCallContact = { contact -> viewModel.startCall(contact.phone, contact.name) },
+                        onMessageContact = viewModel::openChatWithContact,
                         onToggleFlashlight = viewModel::toggleFlashlight,
                         onToggleDarkTheme = viewModel::toggleDarkTheme,
+                        onTogglePowerSaving = viewModel::togglePowerSaving,
+                        onToggleAutoRotate = viewModel::toggleAutoRotate,
+                        onToggleAod = viewModel::toggleAod,
                         onOptimizeMemory = viewModel::optimizeMemory,
                         onLockScreen = viewModel::lockScreen,
                         onDismiss = { isEdgePanelOpen = false },
@@ -529,10 +415,10 @@ fun PhoneRootScreen(
             AndroidSystemNavBar(
                 isLightContent = isLauncherLightContent,
                 onBack = {
-                    if (isEdgePanelOpen) {
-                        isEdgePanelOpen = false
-                    } else {
-                        viewModel.handleSystemBack()
+                    when {
+                        isEdgePanelOpen -> isEdgePanelOpen = false
+                        uiState.splitScreenSecondaryApp != null -> viewModel.closeSplitScreen()
+                        else -> viewModel.handleSystemBack()
                     }
                 },
                 onHome = {

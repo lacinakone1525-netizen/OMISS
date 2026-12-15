@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdStorage
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Wifi
@@ -65,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -236,6 +240,150 @@ fun AppMemoryScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
+                        }
+                    }
+                }
+            }
+
+            // 0. Samsung One UI Maintenance de l'appareil (Device Care Score Ring)
+            item {
+                val ramLoadPenalty = ((ramUsedGb / uiState.ramTotalGb.coerceAtLeast(1f)) * 16f).toInt()
+                val cachePenalty = (uiState.storageCacheMb / 400).coerceAtMost(14)
+                val deviceCareScore = (100 - ramLoadPenalty - cachePenalty + if (uiState.isPowerSaving) 4 else 0)
+                    .coerceIn(58, 99)
+                val scoreFraction by animateFloatAsState(
+                    targetValue = deviceCareScore / 100f,
+                    animationSpec = tween(600),
+                    label = "device_care_score",
+                )
+                val scoreColor = when {
+                    deviceCareScore >= 85 -> Color(0xFF10B981)
+                    deviceCareScore >= 72 -> Color(0xFF0381FE)
+                    else -> Color(0xFFF59E0B)
+                }
+                val scoreLabel = when {
+                    deviceCareScore >= 85 -> "Excellent"
+                    deviceCareScore >= 72 -> "Bon"
+                    else -> "À optimiser"
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, scoreColor.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("galaxy_device_care_card"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.size(86.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val strokeWidth = 9.dp.toPx()
+                                    drawArc(
+                                        color = scoreColor.copy(alpha = 0.18f),
+                                        startAngle = -90f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                                    )
+                                    drawArc(
+                                        color = scoreColor,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * scoreFraction,
+                                        useCenter = false,
+                                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "$deviceCareScore",
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = scoreColor,
+                                    )
+                                    Text(
+                                        text = "/100",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("Maintenance Galaxy", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "$scoreLabel • ${uiState.activeGalaxyMode.label}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = scoreColor,
+                                )
+                                Text(
+                                    text = "RAM libre : ${String.format(Locale.FRANCE, "%.1f", (uiState.ramTotalGb - ramUsedGb).coerceAtLeast(0f))} Go • Cache : ${uiState.storageCacheMb} Mo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DeviceCareMiniTile(
+                                icon = Icons.Rounded.BatteryStd,
+                                label = "Batterie",
+                                value = "${uiState.batteryLevel}%",
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.weight(1f),
+                            )
+                            DeviceCareMiniTile(
+                                icon = Icons.Rounded.Storage,
+                                label = "Stockage",
+                                value = "${String.format(Locale.FRANCE, "%.0f", physicalFreeGb)} Go libre",
+                                tint = Color(0xFF0381FE),
+                                modifier = Modifier.weight(1f),
+                            )
+                            DeviceCareMiniTile(
+                                icon = Icons.Rounded.Memory,
+                                label = "RAM",
+                                value = "${String.format(Locale.FRANCE, "%.1f", ramUsedGb)} Go",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.weight(1f),
+                            )
+                            DeviceCareMiniTile(
+                                icon = Icons.Rounded.Security,
+                                label = "Knox",
+                                value = "Protégé",
+                                tint = Color(0xFF818CF8),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Button(
+                            onClick = onOptimizeMemory,
+                            enabled = !uiState.isOptimizingMemory,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("memory_device_care_optimize_button"),
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text(if (uiState.isOptimizingMemory) "Optimisation Galaxy en cours…" else "Optimiser maintenant")
                         }
                     }
                 }
@@ -759,5 +907,42 @@ private fun StorageCategoryRowDark(
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = Color.White,
         )
+    }
+}
+
+@Composable
+private fun DeviceCareMiniTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

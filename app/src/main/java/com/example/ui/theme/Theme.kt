@@ -12,41 +12,41 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = WarmAmber,
-    onPrimary = DeepSlate,
-    primaryContainer = DeepBronze,
-    onPrimaryContainer = SoftGold,
-    secondary = SoftGold,
-    onSecondary = DeepSlate,
-    background = DeepSlate,
-    onBackground = WarmCream,
-    surface = TwilightIndigo,
-    onSurface = WarmCream,
-    surfaceVariant = MidnightCard,
-    onSurfaceVariant = Color(0xFFCBC4E0),
-    outline = DarkOutline,
+    primary = SamsungBlue,
+    onPrimary = Color.White,
+    primaryContainer = SamsungBlueContainerDark,
+    onPrimaryContainer = Color(0xFF9ED0FF),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = Color(0xFF061524),
+    background = OneUiDarkBg,
+    onBackground = Color(0xFFF8FAFC),
+    surface = OneUiDarkSurface,
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = OneUiDarkCard,
+    onSurfaceVariant = Color(0xFFBAC5DB),
+    outline = OneUiDarkOutline,
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = TwilightIndigo,
-    onPrimary = WarmCream,
-    primaryContainer = Color(0xFFEDE7FA),
-    onPrimaryContainer = TwilightIndigo,
-    secondary = WarmAmber,
-    onSecondary = InkCharcoal,
-    background = WarmCream,
+    primary = SamsungBlue,
+    onPrimary = Color.White,
+    primaryContainer = SamsungBlueContainerLight,
+    onPrimaryContainer = Color(0xFF002B5C),
+    secondary = Color(0xFF0284C7),
+    onSecondary = Color.White,
+    background = OneUiLightBg,
     onBackground = InkCharcoal,
-    surface = WarmCream,
+    surface = OneUiLightSurface,
     onSurface = InkCharcoal,
-    surfaceVariant = SoftParchment,
+    surfaceVariant = OneUiLightCard,
     onSurfaceVariant = MutedPlum,
-    outline = SubtleOutline,
+    outline = OneUiLightOutline,
 )
 
 @Composable
 fun BasbousaWebTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {

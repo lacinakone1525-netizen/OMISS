@@ -93,6 +93,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
@@ -168,6 +169,7 @@ fun LauncherHomeScreen(
     onOpenStore: () -> Unit = {},
     onOpenAppDrawer: () -> Unit = {},
     onCloseAppDrawer: () -> Unit = {},
+    onOpenQuickSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val unreadMessages = uiState.messageThreads.sumOf { it.unreadCount }
@@ -254,27 +256,49 @@ fun LauncherHomeScreen(
                         )
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color.White.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier.clickable { onAppClick(PhoneAppId.WEATHER) },
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.clickable { onAppClick(PhoneAppId.WEATHER) },
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WbSunny,
-                                contentDescription = null,
-                                tint = Color(0xFFFBBF24),
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column {
-                                Text("29°C", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                                Text("Abidjan", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WbSunny,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column {
+                                    Text("29°C", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                    Text("Abidjan", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
+                                }
                             }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = uiState.activeGalaxyMode.accentColor.copy(alpha = 0.24f),
+                            border = BorderStroke(1.dp, uiState.activeGalaxyMode.accentColor.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onOpenQuickSettings)
+                                .testTag("home_galaxy_mode_badge"),
+                        ) {
+                            Text(
+                                text = "Mode ${uiState.activeGalaxyMode.label}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
                         }
                     }
                 }
@@ -1521,6 +1545,7 @@ fun RecentsOverlay(
     onClearAll: () -> Unit,
     onOptimizeMemory: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenSplitWithApp: (PhoneAppId) -> Unit = onSelectApp,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -1575,7 +1600,7 @@ fun RecentsOverlay(
                     items(recentApps, key = { it.name }) { app ->
                         Surface(
                             modifier = Modifier
-                                .size(width = 210.dp, height = 300.dp)
+                                .size(width = 216.dp, height = 310.dp)
                                 .clickable { onSelectApp(app) },
                             shape = RoundedCornerShape(26.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -1617,7 +1642,7 @@ fun RecentsOverlay(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
-                                        .padding(vertical = 12.dp)
+                                        .padding(vertical = 10.dp)
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant),
                                     contentAlignment = Alignment.Center,
@@ -1625,11 +1650,26 @@ fun RecentsOverlay(
                                     AppIconArtwork(appId = app, size = 72.dp)
                                 }
 
-                                Button(
-                                    onClick = { onSelectApp(app) },
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text("Ouvrir")
+                                    Button(
+                                        onClick = { onSelectApp(app) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Ouvrir")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onOpenSplitWithApp(app) },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Splitscreen,
+                                            contentDescription = "Écran scindé",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

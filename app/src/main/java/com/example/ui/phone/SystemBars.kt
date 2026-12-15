@@ -20,9 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Call
@@ -38,9 +43,12 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material.icons.rounded.Work
@@ -56,7 +64,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -213,14 +224,21 @@ fun QuickSettingsShade(
     onSelectSpace: (PhoneSpace) -> Unit,
     onOpenThread: (String) -> Unit,
     onDismiss: () -> Unit,
+    onToggleAutoRotate: () -> Unit = {},
+    onTogglePowerSaving: () -> Unit = {},
+    onToggleAod: () -> Unit = {},
+    onSelectGalaxyMode: (GalaxyMode) -> Unit = {},
+    onToggleMusicPlay: () -> Unit = {},
+    onNextTrack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val unreadThreads = uiState.messageThreads.filter { it.unreadCount > 0 }
+    val currentTrack = uiState.tracks.getOrElse(uiState.currentTrackIndex) { uiState.tracks.first() }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xC0070A14))
+            .background(Color(0xC6050811))
             .clickable(onClick = onDismiss)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.TopCenter,
@@ -231,13 +249,15 @@ fun QuickSettingsShade(
                 .fillMaxWidth()
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(30.dp),
-            color = Color(0xF2121826),
+            color = Color(0xF5101522),
             tonalElevation = 10.dp,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // One UI Header
                 Row(
@@ -252,7 +272,7 @@ fun QuickSettingsShade(
                             color = Color.White,
                         )
                         Text(
-                            text = "One UI Galaxy • OMISSI",
+                            text = "One UI 7 Galaxy • Mode ${uiState.activeGalaxyMode.label}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFF7CC4FF),
                         )
@@ -319,7 +339,7 @@ fun QuickSettingsShade(
                     }
                 }
 
-                // One UI Circular 3x2 Quick Settings Tiles
+                // One UI Circular 3x3 Quick Settings Tiles
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = Color.White.copy(alpha = 0.06f),
@@ -328,8 +348,8 @@ fun QuickSettingsShade(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -389,6 +409,35 @@ fun QuickSettingsShade(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.ScreenRotation,
+                                label = "Rotation",
+                                sub = if (uiState.isAutoRotate) "Auto" else "Portrait",
+                                active = uiState.isAutoRotate,
+                                onClick = onToggleAutoRotate,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.BatterySaver,
+                                label = "Éco. batt.",
+                                sub = if (uiState.isPowerSaving) "Activée" else "Standard",
+                                active = uiState.isPowerSaving,
+                                onClick = onTogglePowerSaving,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.Visibility,
+                                label = "Always On",
+                                sub = if (uiState.isAodEnabled) "Activé" else "Off",
+                                active = uiState.isAodEnabled,
+                                onClick = onToggleAod,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -417,6 +466,93 @@ fun QuickSettingsShade(
                             ),
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+
+                // One UI Media Output & Playback Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Color(0xFF0381FE).copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(currentTrack.accentColor),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentTrack.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Sortie média : Haut-parleur Galaxy",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = Color(0xFF7CC4FF),
+                                maxLines = 1,
+                            )
+                        }
+                        IconButton(
+                            onClick = onToggleMusicPlay,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isMusicPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (uiState.isMusicPlaying) "Pause" else "Lecture",
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(
+                            onClick = onNextTrack,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Suivant", tint = Color.White)
+                        }
+                    }
+                }
+
+                // Samsung Modes & Routines Strip
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Modes & Routines Galaxy",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.8f),
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(GalaxyMode.entries) { mode ->
+                            val selected = mode == uiState.activeGalaxyMode
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) mode.accentColor else Color.White.copy(alpha = 0.1f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onSelectGalaxyMode(mode) }
+                                    .testTag("quick_mode_${mode.name.lowercase()}"),
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -502,11 +638,11 @@ private fun OneUiCircleTile(
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(50.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(if (active) ONE_UI_BLUE else Color.White.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
@@ -520,7 +656,7 @@ private fun OneUiCircleTile(
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -546,7 +682,9 @@ fun AndroidLockScreen(
     onToggleMusicPlay: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var aodPreviewMode by remember { mutableStateOf(false) }
     val currentTrack = uiState.tracks.getOrElse(uiState.currentTrackIndex) { uiState.tracks.first() }
+    val unreadCount = uiState.messageThreads.sumOf { it.unreadCount }
     val batteryStatusText = if (uiState.isCharging) {
         "Charge rapide • ${uiState.batteryLevel}%"
     } else {
@@ -564,32 +702,60 @@ fun AndroidLockScreen(
                 }
             },
     ) {
-        AsyncDrawableImage(
-            resId = R.drawable.img_phone_wallpaper_1796910324951,
-            contentDescription = null,
-            maxDimensionPx = 1080,
-            placeholderColors = listOf(Color(0xFF1A1633), Color(0xFF151321), Color(0xFF0E0C17)),
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-        )
+        if (!aodPreviewMode) {
+            AsyncDrawableImage(
+                resId = R.drawable.img_phone_wallpaper_1796910324951,
+                contentDescription = null,
+                maxDimensionPx = 1080,
+                placeholderColors = listOf(Color(0xFF1A1633), Color(0xFF151321), Color(0xFF0E0C17)),
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(listOf(Color(0x88070B16), Color(0x440A1020), Color(0xCC060912))),
+                    if (aodPreviewMode) {
+                        Brush.verticalGradient(listOf(Color.Black, Color(0xFF03050B), Color.Black))
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0x88070B16), Color(0x440A1020), Color(0xCC060912)))
+                    },
                 )
                 .padding(horizontal = 20.dp, vertical = 24.dp),
         ) {
+            if (uiState.isAodEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (aodPreviewMode) Color(0xFF0381FE) else Color.White.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 18.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { aodPreviewMode = !aodPreviewMode }
+                        .testTag("lock_aod_toggle"),
+                ) {
+                    Text(
+                        text = if (aodPreviewMode) "AOD actif" else "Mode AOD",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 42.dp),
+                    .padding(top = if (aodPreviewMode) 84.dp else 44.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
+                    tint = Color.White.copy(alpha = if (aodPreviewMode) 0.55f else 0.85f),
                     modifier = Modifier.size(22.dp),
                 )
                 Spacer(Modifier.height(14.dp))
@@ -600,25 +766,41 @@ fun AndroidLockScreen(
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-2).sp,
                     ),
-                    color = Color.White,
+                    color = if (aodPreviewMode) Color(0xFF9ED0FF) else Color.White,
                 )
                 Text(
                     text = uiState.currentDateText,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = Color.White.copy(alpha = if (aodPreviewMode) 0.68f else 0.88f),
                 )
                 Spacer(Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                ) {
-                    Text(
-                        text = batteryStatusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF7CC4FF),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                    ) {
+                        Text(
+                            text = batteryStatusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF7CC4FF),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                    if (unreadCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0x330381FE),
+                            border = BorderStroke(1.dp, Color(0xFF0381FE).copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                text = "$unreadCount msg",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -683,7 +865,6 @@ fun AndroidLockScreen(
                         }
                     }
 
-                    // One UI 7 Now Bar Pill
                     Surface(
                         modifier = Modifier
                             .weight(1f)

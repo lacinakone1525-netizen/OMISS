@@ -703,6 +703,66 @@ class PhoneViewModelTest {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun `galaxy modes, split screen multi window, aod, auto rotate and power saving update state consistently`() {
+        val vm = PhoneViewModel(updateChecker = null)
+
+        // Default Galaxy system toggles
+        assertEquals(com.example.ui.phone.GalaxyMode.NORMAL, vm.uiState.value.activeGalaxyMode)
+        assertTrue(vm.uiState.value.isAutoRotate)
+        assertTrue(vm.uiState.value.isAodEnabled)
+        assertFalse(vm.uiState.value.isPowerSaving)
+
+        vm.toggleAutoRotate()
+        assertFalse(vm.uiState.value.isAutoRotate)
+        vm.toggleAod()
+        assertFalse(vm.uiState.value.isAodEnabled)
+        vm.togglePowerSaving()
+        assertTrue(vm.uiState.value.isPowerSaving)
+        assertEquals(com.example.ui.phone.GalaxyMode.POWER_SAVE, vm.uiState.value.activeGalaxyMode)
+        assertTrue(vm.uiState.value.brightness <= 0.55f)
+
+        // Switching Galaxy Modes updates related system settings
+        vm.setGalaxyMode(com.example.ui.phone.GalaxyMode.SLEEP)
+        assertEquals(com.example.ui.phone.GalaxyMode.SLEEP, vm.uiState.value.activeGalaxyMode)
+        assertTrue(vm.uiState.value.isDoNotDisturb)
+        assertTrue(vm.uiState.value.isDarkTheme)
+
+        vm.setGalaxyMode(com.example.ui.phone.GalaxyMode.WORK)
+        assertEquals(com.example.ui.phone.GalaxyMode.WORK, vm.uiState.value.activeGalaxyMode)
+        assertEquals(com.example.ui.phone.PhoneSpace.WORK, vm.uiState.value.activeSpace)
+        assertFalse(vm.uiState.value.isDoNotDisturb)
+
+        vm.setGalaxyMode(com.example.ui.phone.GalaxyMode.NORMAL)
+        assertEquals(com.example.ui.phone.GalaxyMode.NORMAL, vm.uiState.value.activeGalaxyMode)
+        assertFalse(vm.uiState.value.isPowerSaving)
+
+        // Multi-window Split Screen opens, swaps, and closes cleanly
+        vm.openSplitScreen(PhoneAppId.MESSAGES, PhoneAppId.NOTES)
+        assertEquals(PhoneAppId.MESSAGES, vm.uiState.value.activeApp)
+        assertEquals(PhoneAppId.NOTES, vm.uiState.value.splitScreenSecondaryApp)
+
+        vm.swapSplitScreen()
+        assertEquals(PhoneAppId.NOTES, vm.uiState.value.activeApp)
+        assertEquals(PhoneAppId.MESSAGES, vm.uiState.value.splitScreenSecondaryApp)
+
+        // Back closes split-screen secondary pane before leaving primary app
+        assertTrue(vm.handleSystemBack())
+        assertEquals(PhoneAppId.NOTES, vm.uiState.value.activeApp)
+        assertNull(vm.uiState.value.splitScreenSecondaryApp)
+
+        // Second Back returns home
+        assertTrue(vm.handleSystemBack())
+        assertNull(vm.uiState.value.activeApp)
+
+        // closeSplitScreen helper works directly
+        vm.openSplitScreen(PhoneAppId.CLOUD, PhoneAppId.FILES)
+        assertEquals(PhoneAppId.FILES, vm.uiState.value.splitScreenSecondaryApp)
+        vm.closeSplitScreen()
+        assertNull(vm.uiState.value.splitScreenSecondaryApp)
+        assertEquals(PhoneAppId.CLOUD, vm.uiState.value.activeApp)
+    }
 }
 
 private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {

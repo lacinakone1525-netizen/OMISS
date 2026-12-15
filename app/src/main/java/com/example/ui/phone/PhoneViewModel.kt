@@ -610,6 +610,7 @@ class PhoneViewModel(
             val updatedRecents = (listOf(appId) + state.recentApps.filterNot { it == appId }).take(6)
             state.copy(
                 activeApp = appId,
+                splitScreenSecondaryApp = null,
                 recentApps = updatedRecents,
                 showRecents = false,
                 isQuickSettingsOpen = false,
@@ -749,6 +750,7 @@ class PhoneViewModel(
         _uiState.update { state ->
             state.copy(
                 activeApp = null,
+                splitScreenSecondaryApp = null,
                 showRecents = false,
                 isQuickSettingsOpen = false,
                 isAppDrawerOpen = false,
@@ -953,9 +955,11 @@ class PhoneViewModel(
         _uiState.update { state ->
             val nextRecents = state.recentApps.filterNot { it == appId }
             val nextActive = if (state.activeApp == appId) null else state.activeApp
+            val nextSecondary = if (state.splitScreenSecondaryApp == appId) null else state.splitScreenSecondaryApp
             state.copy(
                 recentApps = nextRecents,
                 activeApp = nextActive,
+                splitScreenSecondaryApp = nextSecondary,
             )
         }
     }
@@ -965,9 +969,45 @@ class PhoneViewModel(
             state.copy(
                 recentApps = emptyList(),
                 activeApp = null,
+                splitScreenSecondaryApp = null,
                 showRecents = false,
             )
         }
+    }
+
+    fun openSplitScreen(primary: PhoneAppId, secondary: PhoneAppId) {
+        if (primary == secondary) {
+            openApp(primary)
+            return
+        }
+        _uiState.update { state ->
+            val updatedRecents = (listOf(primary, secondary) +
+                state.recentApps.filterNot { it == primary || it == secondary }).take(6)
+            state.copy(
+                activeApp = primary,
+                splitScreenSecondaryApp = secondary,
+                recentApps = updatedRecents,
+                showRecents = false,
+                isQuickSettingsOpen = false,
+                isAppDrawerOpen = false,
+            )
+        }
+    }
+
+    fun swapSplitScreen() {
+        _uiState.update { state ->
+            val top = state.activeApp
+            val bottom = state.splitScreenSecondaryApp
+            if (top != null && bottom != null) {
+                state.copy(activeApp = bottom, splitScreenSecondaryApp = top)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun closeSplitScreen() {
+        _uiState.update { it.copy(splitScreenSecondaryApp = null) }
     }
 
     fun handleSystemBack(): Boolean {
@@ -995,6 +1035,10 @@ class PhoneViewModel(
             }
             state.activeApp == PhoneAppId.PHONE && state.activeCallNumber != null -> {
                 _uiState.update { it.copy(activeCallNumber = null) }
+                true
+            }
+            state.splitScreenSecondaryApp != null -> {
+                closeSplitScreen()
                 true
             }
             state.activeApp != null -> {
@@ -2380,6 +2424,65 @@ class PhoneViewModel(
         val next = !_uiState.value.isDarkTheme
         _uiState.update { it.copy(isDarkTheme = next) }
         launchCloudWrite { repo, uid -> repo.updateProfileFields(uid, mapOf("darkTheme" to next)) }
+    }
+
+    fun toggleAutoRotate() {
+        _uiState.update { it.copy(isAutoRotate = !it.isAutoRotate) }
+    }
+
+    fun toggleAod() {
+        _uiState.update { it.copy(isAodEnabled = !it.isAodEnabled) }
+    }
+
+    fun togglePowerSaving() {
+        _uiState.update { state ->
+            val next = !state.isPowerSaving
+            state.copy(
+                isPowerSaving = next,
+                activeGalaxyMode = if (next) GalaxyMode.POWER_SAVE else GalaxyMode.NORMAL,
+                brightness = if (next) state.brightness.coerceAtMost(0.55f) else 0.88f,
+            )
+        }
+    }
+
+    fun setGalaxyMode(mode: GalaxyMode) {
+        _uiState.update { state ->
+            when (mode) {
+                GalaxyMode.NORMAL -> state.copy(
+                    activeGalaxyMode = mode,
+                    isDoNotDisturb = false,
+                    isPowerSaving = false,
+                    brightness = 0.88f,
+                )
+                GalaxyMode.WORK -> state.copy(
+                    activeGalaxyMode = mode,
+                    activeSpace = PhoneSpace.WORK,
+                    isWorkProfilePaused = false,
+                    isDoNotDisturb = false,
+                    isPowerSaving = false,
+                    brightness = 0.90f,
+                )
+                GalaxyMode.SLEEP -> state.copy(
+                    activeGalaxyMode = mode,
+                    isDoNotDisturb = true,
+                    isDarkTheme = true,
+                    isPowerSaving = false,
+                    brightness = 0.42f,
+                )
+                GalaxyMode.CINEMA -> state.copy(
+                    activeGalaxyMode = mode,
+                    isDoNotDisturb = true,
+                    isPowerSaving = false,
+                    brightness = 0.65f,
+                )
+                GalaxyMode.POWER_SAVE -> state.copy(
+                    activeGalaxyMode = mode,
+                    isPowerSaving = true,
+                    isBluetoothEnabled = false,
+                    brightness = 0.55f,
+                )
+            }
+        }
     }
 
     fun setBrightness(value: Float) {

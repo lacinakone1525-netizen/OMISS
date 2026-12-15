@@ -664,6 +664,7 @@ fun PhoneAppScreen(
     onStartCall: (String, String?) -> Unit,
     onEndCall: () -> Unit,
     onSetDialNumber: (String) -> Unit = {},
+    onMessageContact: (ContactPerson) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -691,6 +692,22 @@ fun PhoneAppScreen(
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var contactSearch by remember { mutableStateOf("") }
+
+    val typedDigits = remember(uiState.dialerInput) {
+        uiState.dialerInput.filter { it.isDigit() }
+    }
+    val matchingDialContacts = remember(uiState.contacts, typedDigits) {
+        if (typedDigits.isBlank()) {
+            emptyList()
+        } else {
+            uiState.contacts.filter { contact ->
+                val phoneDigits = contact.phone.filter { it.isDigit() }
+                val t9Name = contactNameToT9(contact.name)
+                phoneDigits.contains(typedDigits) || t9Name.contains(typedDigits)
+            }.take(2)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -708,88 +725,261 @@ fun PhoneAppScreen(
                 onClick = { selectedTab = 1 },
                 text = { Text("Récents") },
             )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Contacts") },
+            )
         }
 
-        if (selectedTab == 0) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
+        when (selectedTab) {
+            0 -> {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp),
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = uiState.dialerInput.ifEmpty { "Composer un numéro" },
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontSize = if (uiState.dialerInput.isEmpty()) 18.sp else 28.sp,
-                            ),
-                            color = if (uiState.dialerInput.isEmpty()) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onBackground
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = uiState.dialerInput.ifEmpty { "Composer un numéro" },
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = if (uiState.dialerInput.isEmpty()) 18.sp else 28.sp,
+                                ),
+                                color = if (uiState.dialerInput.isEmpty()) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (matchingDialContacts.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("phone_t9_suggestions"),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                matchingDialContacts.forEach { contact ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onSetDialNumber(contact.phone)
+                                                onStartCall(contact.phone, contact.name)
+                                            },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = contact.name,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = contact.phone,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onMessageContact(contact) },
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Sms,
+                                                    contentDescription = "Message à ${contact.name}",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FilledTonalButton(
+                                onClick = { runCatching { pickContactLauncher.launch(createPickPhoneContactIntent()) } },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("phone_pick_contact_button"),
+                            ) {
+                                Icon(Icons.Rounded.Contacts, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Contacts tél.")
+                            }
+                            OutlinedButton(
+                                onClick = { openRealPhoneDialer(context, uiState.dialerInput) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("phone_real_dial_button"),
+                            ) {
+                                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Appel SIM réel")
+                            }
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilledTonalButton(
-                            onClick = { runCatching { pickContactLauncher.launch(createPickPhoneContactIntent()) } },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("phone_pick_contact_button"),
-                        ) {
-                            Icon(Icons.Rounded.Contacts, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Contacts tél.")
+                    val rows = listOf(
+                        listOf("1" to "", "2" to "ABC", "3" to "DEF"),
+                        listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
+                        listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
+                        listOf("*" to "", "0" to "+", "#" to ""),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rows.forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                                row.forEach { (key, letters) ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onAppendDigit(key) },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Text(
+                                                text = key,
+                                                style = MaterialTheme.typography.headlineSmall,
+                                            )
+                                            if (letters.isNotEmpty()) {
+                                                Text(
+                                                    text = letters,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        OutlinedButton(
-                            onClick = { openRealPhoneDialer(context, uiState.dialerInput) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("phone_real_dial_button"),
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { openRealSmsComposer(context, uiState.dialerInput) },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
                         ) {
-                            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Appel SIM réel")
+                            Icon(Icons.Rounded.Sms, contentDescription = "SMS réel", tint = Color(0xFF38BDF8))
+                        }
+                        FloatingActionButton(
+                            onClick = {
+                                if (uiState.dialerInput.isNotBlank()) {
+                                    onStartCall(uiState.dialerInput, null)
+                                    openRealPhoneDialer(context, uiState.dialerInput)
+                                } else {
+                                    openRealPhoneDialer(context, "")
+                                }
+                            },
+                            containerColor = Color(0xFF16A34A),
+                            contentColor = Color.White,
+                            shape = CircleShape,
+                            modifier = Modifier.size(64.dp),
+                        ) {
+                            Icon(Icons.Rounded.Call, contentDescription = "Appeler", modifier = Modifier.size(28.dp))
+                        }
+                        IconButton(
+                            onClick = onBackspace,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Effacer")
                         }
                     }
                 }
+            }
 
-                val rows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("*", "0", "#"),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows.forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                            row.forEach { key ->
-                                Surface(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onAppendDigit(key) },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
+            1 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(uiState.callLogs, key = { it.id }) { log ->
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    val (icon, tint) = when (log.type) {
+                                        CallType.INCOMING -> Icons.AutoMirrored.Rounded.CallReceived to Color(0xFF10B981)
+                                        CallType.OUTGOING -> Icons.AutoMirrored.Rounded.CallMade to Color(0xFF3B82F6)
+                                        CallType.MISSED -> Icons.AutoMirrored.Rounded.CallMissed to Color(0xFFEF4444)
+                                    }
+                                    Icon(icon, contentDescription = null, tint = tint)
+                                    Column {
+                                        Text(log.name, style = MaterialTheme.typography.titleMedium)
                                         Text(
-                                            text = key,
-                                            style = MaterialTheme.typography.headlineSmall,
+                                            "${log.number} • ${log.timeLabel}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = { openRealSmsComposer(context, log.number) },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.Sms, contentDescription = "SMS ${log.name}", tint = Color(0xFF38BDF8))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onStartCall(log.number, log.name)
+                                            openRealPhoneDialer(context, log.number)
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Call,
+                                            contentDescription = "Rappeler ${log.name}",
+                                            tint = Color(0xFF16A34A),
                                         )
                                     }
                                 }
@@ -797,107 +987,122 @@ fun PhoneAppScreen(
                         }
                     }
                 }
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = { openRealSmsComposer(context, uiState.dialerInput) },
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) {
-                        Icon(Icons.Rounded.Sms, contentDescription = "SMS réel", tint = Color(0xFF38BDF8))
-                    }
-                    FloatingActionButton(
-                        onClick = {
-                            if (uiState.dialerInput.isNotBlank()) {
-                                onStartCall(uiState.dialerInput, null)
-                                openRealPhoneDialer(context, uiState.dialerInput)
-                            } else {
-                                openRealPhoneDialer(context, "")
-                            }
-                        },
-                        containerColor = Color(0xFF16A34A),
-                        contentColor = Color.White,
-                        shape = CircleShape,
-                        modifier = Modifier.size(64.dp),
-                    ) {
-                        Icon(Icons.Rounded.Call, contentDescription = "Appeler", modifier = Modifier.size(28.dp))
-                    }
-                    IconButton(
-                        onClick = onBackspace,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Effacer")
+            else -> {
+                val filteredContacts = remember(uiState.contacts, contactSearch) {
+                    val q = contactSearch.trim()
+                    if (q.isEmpty()) {
+                        uiState.contacts
+                    } else {
+                        uiState.contacts.filter {
+                            it.name.contains(q, ignoreCase = true) ||
+                                it.phone.contains(q, ignoreCase = true) ||
+                                it.role.contains(q, ignoreCase = true)
+                        }
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(uiState.callLogs, key = { it.id }) { log ->
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        ),
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = contactSearch,
+                        onValueChange = { contactSearch = it },
+                        placeholder = { Text("Rechercher un contact Galaxy…") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("phone_contacts_search"),
+                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f),
+                        items(filteredContacts, key = { it.id }) { contact ->
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                ),
                             ) {
-                                val (icon, tint) = when (log.type) {
-                                    CallType.INCOMING -> Icons.AutoMirrored.Rounded.CallReceived to Color(0xFF10B981)
-                                    CallType.OUTGOING -> Icons.AutoMirrored.Rounded.CallMade to Color(0xFF3B82F6)
-                                    CallType.MISSED -> Icons.AutoMirrored.Rounded.CallMissed to Color(0xFFEF4444)
-                                }
-                                Icon(icon, contentDescription = null, tint = tint)
-                                Column {
-                                    Text(log.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        "${log.number} • ${log.timeLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Row {
-                                IconButton(
-                                    onClick = { openRealSmsComposer(context, log.number) },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Icon(Icons.Rounded.Sms, contentDescription = "SMS ${log.name}", tint = Color(0xFF38BDF8))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        onStartCall(log.number, log.name)
-                                        openRealPhoneDialer(context, log.number)
-                                    },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Call,
-                                        contentDescription = "Rappeler ${log.name}",
-                                        tint = Color(0xFF16A34A),
-                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = contact.color,
+                                        modifier = Modifier.size(44.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = contact.initials,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = Color.White,
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(contact.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            text = "${contact.role} • ${contact.phone}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMessageContact(contact) },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Sms,
+                                            contentDescription = "Message OMISSI à ${contact.name}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onStartCall(contact.phone, contact.name)
+                                            openRealPhoneDialer(context, contact.phone)
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Call,
+                                            contentDescription = "Appeler ${contact.name}",
+                                            tint = Color(0xFF16A34A),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+private fun contactNameToT9(name: String): String = buildString {
+    name.uppercase().forEach { ch ->
+        when (ch) {
+            'A', 'B', 'C', 'À', 'Â', 'Ä', 'Ç' -> append('2')
+            'D', 'E', 'F', 'É', 'È', 'Ê', 'Ë' -> append('3')
+            'G', 'H', 'I', 'Î', 'Ï' -> append('4')
+            'J', 'K', 'L' -> append('5')
+            'M', 'N', 'O', 'Ô', 'Ö' -> append('6')
+            'P', 'Q', 'R', 'S' -> append('7')
+            'T', 'U', 'V', 'Ù', 'Û', 'Ü' -> append('8')
+            'W', 'X', 'Y', 'Z' -> append('9')
         }
     }
 }

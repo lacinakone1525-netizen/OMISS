@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,7 +57,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,14 +124,18 @@ fun CameraAppScreen(
         }
     }
 
-    var activeMode by remember { mutableStateOf("Photo") }
+    var activeMode by remember { mutableStateOf("PHOTO") }
     var showGrid by remember { mutableStateOf(true) }
     var useFrontCamera by remember { mutableStateOf(false) }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var flashPulse by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
+    var timerSeconds by remember { mutableIntStateOf(0) }
+    var countdownRemaining by remember { mutableIntStateOf(0) }
+    var aiSceneOptimizer by remember { mutableStateOf(true) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    val cameraScope = rememberCoroutineScope()
 
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -265,7 +273,48 @@ fun CameraAppScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (timerSeconds > 0) Color(0x330381FE) else Color.White.copy(alpha = 0.1f),
+                    modifier = Modifier
+                        .clickable {
+                            timerSeconds = when (timerSeconds) {
+                                0 -> 3
+                                3 -> 5
+                                5 -> 10
+                                else -> 0
+                            }
+                        }
+                        .testTag("camera_timer_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Timer, contentDescription = "Minuteur", tint = if (timerSeconds > 0) Color(0xFF7DD3FC) else Color.White, modifier = Modifier.size(15.dp))
+                        Text(if (timerSeconds > 0) "${timerSeconds}s" else "Off", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (aiSceneOptimizer) Color(0x33F59E0B) else Color.White.copy(alpha = 0.1f),
+                    modifier = Modifier
+                        .clickable { aiSceneOptimizer = !aiSceneOptimizer }
+                        .testTag("camera_ai_scene_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = "Optimiseur de scène", tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
+                        Text("Scène IA", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0x2638BDF8),
@@ -278,9 +327,9 @@ fun CameraAppScreen(
                         .testTag("camera_import_phone_button"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(15.dp))
                         Text("Importer", style = MaterialTheme.typography.labelSmall, color = Color.White)
@@ -296,7 +345,7 @@ fun CameraAppScreen(
                         text = if (showGrid) "Grille" else "Libre",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -395,17 +444,49 @@ fun CameraAppScreen(
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color.Black.copy(alpha = 0.45f),
+                color = Color.Black.copy(alpha = 0.5f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 12.dp),
             ) {
+                val zoomLabel = when {
+                    zoomRatio < 0.85f -> "0.6×"
+                    zoomRatio > 1.5f -> "2×"
+                    else -> "1×"
+                }
+                val sceneSuffix = if (aiSceneOptimizer) {
+                    when (activeMode) {
+                        "PORTRAIT" -> " • Bokeh HDR"
+                        "NUIT" -> " • Nuit claire"
+                        "PRO" -> " • ISO Auto"
+                        else -> " • Scène IA"
+                    }
+                } else {
+                    ""
+                }
                 Text(
-                    text = "${if (useFrontCamera) "Selfie" else "Principal"} • $activeMode • ${if (zoomRatio > 1.5f) "2×" else "1×"}",
+                    text = "${if (useFrontCamera) "Selfie" else "Galaxy"} • $activeMode • $zoomLabel$sceneSuffix",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
+            }
+
+            if (countdownRemaining > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    border = BorderStroke(2.dp, Color(0xFFFBBF24)),
+                    modifier = Modifier.size(88.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "$countdownRemaining",
+                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFFFBBF24),
+                        )
+                    }
+                }
             }
 
             if (hasPermission && cameraError == null) {
@@ -415,13 +496,13 @@ fun CameraAppScreen(
                         .padding(bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf(1f to "1×", 2f to "2×").forEach { (ratio, label) ->
+                    listOf(0.6f to "0.6×", 1f to "1×", 2f to "2×").forEach { (ratio, label) ->
                         val selected = kotlin.math.abs(zoomRatio - ratio) < 0.2f
                         Surface(
                             shape = CircleShape,
                             color = if (selected) Color(0xFFF59E0B) else Color.Black.copy(alpha = 0.55f),
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clickable { zoomRatio = ratio },
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -452,20 +533,20 @@ fun CameraAppScreen(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf("Portrait", "Photo", "Nuit").forEach { mode ->
+            listOf("PRO", "PORTRAIT", "PHOTO", "VIDÉO", "NUIT").forEach { mode ->
                 val selected = mode == activeMode
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = if (selected) Color(0x33F59E0B) else Color.Transparent,
                     modifier = Modifier
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = 3.dp)
                         .clickable { activeMode = mode },
                 ) {
                     Text(
                         text = mode,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
                         color = if (selected) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -505,37 +586,51 @@ fun CameraAppScreen(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = !isCapturing) {
-                        val capture = imageCapture
-                        val outFile = onCreatePhotoFile()
-                        if (hasPermission && capture != null && outFile != null && cameraError == null) {
-                            isCapturing = true
-                            flashPulse = true
-                            val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
-                            capture.takePicture(
-                                outputOptions,
-                                ContextCompat.getMainExecutor(context),
-                                object : ImageCapture.OnImageSavedCallback {
-                                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                        isCapturing = false
-                                        onPhotoCaptured(outFile, activeMode)
-                                        Toast.makeText(context, "Photo enregistrée dans Galerie & Fichiers", Toast.LENGTH_SHORT).show()
-                                    }
+                    .clickable(enabled = !isCapturing && countdownRemaining == 0) {
+                        val performCapture: () -> Unit = {
+                            val capture = imageCapture
+                            val outFile = onCreatePhotoFile()
+                            if (hasPermission && capture != null && outFile != null && cameraError == null) {
+                                isCapturing = true
+                                flashPulse = true
+                                val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
+                                capture.takePicture(
+                                    outputOptions,
+                                    ContextCompat.getMainExecutor(context),
+                                    object : ImageCapture.OnImageSavedCallback {
+                                        override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                            isCapturing = false
+                                            onPhotoCaptured(outFile, activeMode)
+                                            Toast.makeText(context, "Photo enregistrée dans Galerie & Fichiers", Toast.LENGTH_SHORT).show()
+                                        }
 
-                                    override fun onError(exception: ImageCaptureException) {
-                                        isCapturing = false
-                                        outFile.delete()
-                                        Toast.makeText(
-                                            context,
-                                            exception.localizedMessage ?: "Erreur lors de la capture",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                },
-                            )
+                                        override fun onError(exception: ImageCaptureException) {
+                                            isCapturing = false
+                                            outFile.delete()
+                                            Toast.makeText(
+                                                context,
+                                                exception.localizedMessage ?: "Erreur lors de la capture",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                )
+                            } else {
+                                flashPulse = true
+                                onFallbackCapture(activeMode)
+                            }
+                        }
+                        if (timerSeconds > 0) {
+                            cameraScope.launch {
+                                for (remaining in timerSeconds downTo 1) {
+                                    countdownRemaining = remaining
+                                    delay(1000L)
+                                }
+                                countdownRemaining = 0
+                                performCapture()
+                            }
                         } else {
-                            flashPulse = true
-                            onFallbackCapture(activeMode)
+                            performCapture()
                         }
                     }
                     .testTag("camera_shutter_button"),

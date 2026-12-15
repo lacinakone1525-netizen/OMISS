@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BrightnessHigh
@@ -42,10 +45,12 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
@@ -107,6 +112,10 @@ fun SettingsAppScreen(
     onCheckForUpdates: () -> Unit = {},
     onVerifyAndUpdatePin: (String, String) -> Boolean = { _, _ -> false },
     onSignOut: () -> Unit = {},
+    onToggleAod: () -> Unit = {},
+    onToggleAutoRotate: () -> Unit = {},
+    onTogglePowerSaving: () -> Unit = {},
+    onSelectGalaxyMode: (GalaxyMode) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -156,6 +165,86 @@ fun SettingsAppScreen(
                 onCheckedChange = { onToggleDarkTheme() },
                 testTag = "settings_dark_mode_switch",
             )
+
+            SettingsToggleCard(
+                icon = Icons.Rounded.Visibility,
+                title = "Always On Display (AOD)",
+                subtitle = if (uiState.isAodEnabled) "Horloge et icônes OLED actifs sur écran verrouillé" else "Désactivé",
+                checked = uiState.isAodEnabled,
+                onCheckedChange = { onToggleAod() },
+                testTag = "settings_aod_switch",
+            )
+
+            SettingsToggleCard(
+                icon = Icons.Rounded.ScreenRotation,
+                title = "Rotation automatique",
+                subtitle = if (uiState.isAutoRotate) "Portrait & Paysage automatiques" else "Verrouillé en portrait",
+                checked = uiState.isAutoRotate,
+                onCheckedChange = { onToggleAutoRotate() },
+                testTag = "settings_autorotate_switch",
+            )
+
+            SettingsToggleCard(
+                icon = Icons.Rounded.BatterySaver,
+                title = "Économie d'énergie",
+                subtitle = if (uiState.isPowerSaving) "Luminosité optimisée et autonomie prolongée" else "Performance Galaxy standard",
+                checked = uiState.isPowerSaving,
+                onCheckedChange = { onTogglePowerSaving() },
+                testTag = "settings_power_saving_switch",
+            )
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = uiState.activeGalaxyMode.accentColor,
+                        )
+                        Column {
+                            Text("Modes & Routines Galaxy", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Mode actif : ${uiState.activeGalaxyMode.label} • ${uiState.activeGalaxyMode.subtitle}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(GalaxyMode.entries, key = { it.name }) { mode ->
+                            val selected = uiState.activeGalaxyMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) mode.accentColor else MaterialTheme.colorScheme.surface,
+                                border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectGalaxyMode(mode) }
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_mode_${mode.name.lowercase()}"),
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Card(
                 shape = RoundedCornerShape(18.dp),

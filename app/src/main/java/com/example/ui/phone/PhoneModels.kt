@@ -56,6 +56,18 @@ enum class PhoneSpace(
     ),
 }
 
+enum class GalaxyMode(
+    val label: String,
+    val subtitle: String,
+    val accentColor: Color,
+) {
+    NORMAL("Normal", "Standard Galaxy", Color(0xFF0381FE)),
+    WORK("Travail", "Concentration & Pro", Color(0xFF38BDF8)),
+    SLEEP("Sommeil", "Repos • NPD & Sombre", Color(0xFF818CF8)),
+    CINEMA("Cinéma", "Silence • Immersion", Color(0xFFF59E0B)),
+    POWER_SAVE("Éco. batterie", "Autonomie max", Color(0xFF10B981)),
+}
+
 data class VirtualAttachment(
     val fileId: String,
     val name: String,
@@ -260,6 +272,11 @@ data class PhoneUiState(
     val isDarkTheme: Boolean = true,
     val brightness: Float = 0.88f,
     val signalBars: Int = 4,
+    val activeGalaxyMode: GalaxyMode = GalaxyMode.NORMAL,
+    val isAutoRotate: Boolean = true,
+    val isPowerSaving: Boolean = false,
+    val isAodEnabled: Boolean = true,
+    val splitScreenSecondaryApp: PhoneAppId? = null,
     // Messages
     val messageThreads: List<MessageThread> = SamplePhoneData.threads,
     val activeThreadId: String? = null,
