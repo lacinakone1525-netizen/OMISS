@@ -142,7 +142,7 @@ data class VirtualStorageStats(
     val virtualQuotaBytes: Long = DEFAULT_VIRTUAL_QUOTA_BYTES,
 ) {
     companion object {
-        const val DEFAULT_VIRTUAL_QUOTA_BYTES = 2L * 1024L * 1024L * 1024L // 2 Go local virtual vault
+        const val DEFAULT_VIRTUAL_QUOTA_BYTES = 1000L * 1024L * 1024L * 1024L // 1000 Go OMISSI virtual storage ceiling
     }
 }
 
@@ -161,6 +161,16 @@ interface DeviceHardwareBridge {
     fun exportVirtualFile(localPath: String, destUri: Uri): Result<Unit>
     fun saveVirtualBytes(fileName: String, mimeType: String?, bytes: ByteArray): Result<VirtualFileRecord>
     fun prepareBytesForCloudDrop(localPath: String, mimeType: String?): Result<Pair<ByteArray, String>>
+    fun prepareBytesForPersonalCloud(
+        localPath: String,
+        mimeType: String?,
+        maxCloudBytes: Long = 5_000_000L,
+    ): Result<Triple<ByteArray, String, String>>
+
+    fun prepareUriForPersonalCloud(
+        uri: Uri,
+        maxCloudBytes: Long = 5_000_000L,
+    ): Result<Triple<ByteArray, String, String>>
 }
 
 class AndroidDeviceHardwareBridge(
@@ -690,7 +700,128 @@ class AndroidDeviceHardwareBridge(
                 bitmap.recycle()
             }
         }
-        error("Ce fichier (${formatBytesFr(file.length())}) dépasse 550 Ko pour un transfert direct par code. Utilisez Extension Cloud.")
+        error("Ce fichier (${formatBytesFr(file.length())}) dépasse 550 Ko pour un transfert direct par code. Utilisez Mon Cloud Personnel.")
+    }
+
+    override fun prepareBytesForPersonalCloud(
+        localPath: String,
+        mimeType: String?,
+        maxCloudBytes: Long,
+    ): Result<Triple<ByteArray, String, String>> = runCatching {
+        val file = File(localPath)
+        require(file.exists() && file.length() > 0L) { "Fichier local introuvable pour Mon Cloud Personnel" }
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
+            ?: "application/octet-stream"
+        if (file.length() <= maxCloudBytes) {
+            return@runCatching Triple(file.readBytes(), resolvedMime, file.name)
+        }
+        if (resolvedMime.startsWith("image/") && maxCloudBytes <= Int.MAX_VALUE) {
+            val compressed = compressImageFileToMaxBytes(file, maxCloudBytes.toInt(), maxDim = 2560)
+            val jpegName = file.nameWithoutExtension.ifBlank { "photo_omissi" } + ".jpg"
+            return@runCatching Triple(compressed, "image/jpeg", jpegName)
+        }
+        error("Ce fichier (${formatBytesFr(file.length())}) dépasse ${formatBytesFr(maxCloudBytes)} pour cet envoi.")
+    }
+
+    override fun prepareUriForPersonalCloud(
+        uri: Uri,
+        maxCloudBytes: Long,
+    ): Result<Triple<ByteArray, String, String>> = runCatching {
+        val resolver = appContext.contentResolver
+        var displayName: String? = null
+        var reportedSize = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIdx >= 0) displayName = cursor.getString(nameIdx)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) reportedSize = cursor.getLong(sizeIdx)
+            }
+        }
+        val rawMime = resolver.getType(uri)
+        val fallbackExt = rawMime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        val cleanName = sanitizeFileName(
+            displayName ?: "cloud_${System.currentTimeMillis()}${if (!fallbackExt.isNullOrBlank()) ".$fallbackExt" else ""}",
+        )
+        val resolvedMime = rawMime
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(cleanName.substringAfterLast('.', "").lowercase(Locale.ROOT))
+            ?: "application/octet-stream"
+        val readableCap = maxOf(25_000_000L, maxCloudBytes)
+
+        if (reportedSize > readableCap && !resolvedMime.startsWith("image/")) {
+            error("$cleanName (${formatBytesFr(reportedSize)}) dépasse la limite de ${formatBytesFr(maxCloudBytes)}.")
+        }
+
+        val rawBytes = resolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > readableCap) {
+                    error("$cleanName dépasse la taille maximale lisible (${formatBytesFr(readableCap)}).")
+                }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: error("Impossible de lire le fichier sélectionné")
+
+        require(rawBytes.isNotEmpty()) { "Le fichier sélectionné est vide" }
+        if (rawBytes.size <= maxCloudBytes) {
+            return@runCatching Triple(rawBytes, resolvedMime, cleanName)
+        }
+        if (resolvedMime.startsWith("image/") && maxCloudBytes <= Int.MAX_VALUE) {
+            val compressed = compressImageBytesToMaxBytes(rawBytes, maxCloudBytes.toInt(), maxDim = 2560)
+            val jpegName = cleanName.substringBeforeLast('.', cleanName).ifBlank { "photo_omissi" } + ".jpg"
+            return@runCatching Triple(compressed, "image/jpeg", jpegName)
+        }
+        error("$cleanName (${formatBytesFr(rawBytes.size.toLong())}) dépasse ${formatBytesFr(maxCloudBytes)}.")
+    }
+
+    private fun compressImageFileToMaxBytes(file: File, maxBytes: Int, maxDim: Int): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sampleSize })
+            ?: error("Impossible de compresser l'image pour Mon Cloud Personnel")
+        return compressBitmapToMaxBytes(bitmap, maxBytes)
+    }
+
+    private fun compressImageBytesToMaxBytes(raw: ByteArray, maxBytes: Int, maxDim: Int): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sampleSize })
+            ?: error("Impossible de compresser l'image pour Mon Cloud Personnel")
+        return compressBitmapToMaxBytes(bitmap, maxBytes)
+    }
+
+    private fun compressBitmapToMaxBytes(bitmap: Bitmap, maxBytes: Int): ByteArray {
+        try {
+            var quality = 90
+            var compressed: ByteArray
+            do {
+                val baos = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                compressed = baos.toByteArray()
+                quality -= 15
+            } while (compressed.size > maxBytes && quality >= 40)
+            require(compressed.size <= maxBytes) {
+                "Image trop volumineuse après compression (> 5 Mo) pour Mon Cloud Personnel."
+            }
+            return compressed
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun prependRecord(record: VirtualFileRecord) {
@@ -1102,7 +1233,14 @@ fun formatBytesFr(bytes: Long): String {
         safe < 1024L * 1024L -> "${(safe / 1024L).coerceAtLeast(1L)} Ko"
         safe < 1024L * 1024L * 1024L ->
             "${String.format(Locale.FRANCE, "%.1f", safe / (1024f * 1024f))} Mo"
-        else -> "${String.format(Locale.FRANCE, "%.2f", safe / (1024f * 1024f * 1024f))} Go"
+        else -> {
+            val gb = safe / (1024f * 1024f * 1024f)
+            if (gb >= 10f && kotlin.math.abs(gb - gb.toInt().toFloat()) < 0.01f) {
+                "${gb.toInt()} Go"
+            } else {
+                "${String.format(Locale.FRANCE, "%.2f", gb)} Go"
+            }
+        }
     }
 }
 

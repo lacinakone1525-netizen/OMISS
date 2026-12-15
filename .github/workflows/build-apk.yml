@@ -60,8 +60,9 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
-          VERSION_NAME="1.0.${VERSION_CODE}"
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="2.0.${RUN_NUM}"
           ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -PomissiVersionCode="$VERSION_CODE" -PomissiVersionName="$VERSION_NAME" -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" --stacktrace
 
       - name: Upload APK artifact
@@ -75,8 +76,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
-          VERSION_NAME="1.0.${VERSION_CODE}"
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="2.0.${RUN_NUM}"
           REPO="${GITHUB_REPOSITORY}"
           cp app/build/outputs/apk/debug/app-debug.apk OMISSI.apk
           cat > version.json <<EOF
@@ -85,7 +87,7 @@ jobs:
             "versionName": "${VERSION_NAME}",
             "apkUrl": "https://github.com/${REPO}/releases/download/latest-apk/OMISSI.apk",
             "releaseUrl": "https://github.com/${REPO}/releases/tag/latest-apk",
-            "notes": "Version ${VERSION_NAME} (build ${VERSION_CODE}) prête pour OMISSI."
+            "notes": "Version ${VERSION_NAME} (build ${VERSION_CODE}) — mise à jour directe sans désinstallation."
           }
           EOF
           if gh release view latest-apk >/dev/null 2>&1; then

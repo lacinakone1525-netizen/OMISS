@@ -1,8 +1,10 @@
 package com.example.ui.phone
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,13 +25,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SignalCellularAlt
@@ -37,10 +45,12 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -59,14 +69,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+
+private val ONE_UI_BLUE = Color(0xFF0381FE)
 
 @Composable
 fun AndroidStatusBar(
@@ -113,7 +127,7 @@ fun AndroidStatusBar(
                 Icon(
                     imageVector = Icons.Rounded.Notifications,
                     contentDescription = null,
-                    tint = Color(0xFFFBBF24),
+                    tint = Color(0xFF60A5FA),
                     modifier = Modifier.size(14.dp),
                 )
             }
@@ -206,25 +220,26 @@ fun QuickSettingsShade(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xB8090812))
+            .background(Color(0xC0070A14))
             .clickable(onClick = onDismiss)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 480.dp)
+                .widthIn(max = 500.dp)
                 .fillMaxWidth()
                 .clickable(enabled = false) {},
-            shape = RoundedCornerShape(28.dp),
-            color = Color(0xFF1B182B),
+            shape = RoundedCornerShape(30.dp),
+            color = Color(0xF2121826),
             tonalElevation = 10.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // One UI Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -233,20 +248,26 @@ fun QuickSettingsShade(
                     Column {
                         Text(
                             text = "${uiState.currentTimeText} • ${uiState.currentDateText}",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                         )
                         Text(
-                            text = "Panneau rapide OMISSI",
+                            text = "One UI Galaxy • OMISSI",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFDE68A),
+                            color = Color(0xFF7CC4FF),
                         )
                     }
                     Row {
-                        IconButton(onClick = onLockScreen) {
+                        IconButton(
+                            onClick = onLockScreen,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
                             Icon(Icons.Rounded.Lock, contentDescription = "Verrouiller", tint = Color.White)
                         }
-                        IconButton(onClick = onOpenSettings) {
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
                             Icon(Icons.Rounded.Settings, contentDescription = "Paramètres", tint = Color.White)
                         }
                     }
@@ -267,12 +288,12 @@ fun QuickSettingsShade(
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .clickable {
                                     onSelectSpace(space)
                                     onDismiss()
                                 },
-                            color = if (selected) space.accentColor else Color.White.copy(alpha = 0.08f),
+                            color = if (selected) space.accentColor else Color.White.copy(alpha = 0.09f),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
@@ -298,76 +319,105 @@ fun QuickSettingsShade(
                     }
                 }
 
-                // 2x3 Quick Tiles
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickTile(
-                            icon = Icons.Rounded.Wifi,
-                            label = "Wi-Fi",
-                            sub = if (uiState.isWifiEnabled) "Studio-5G" else "Off",
-                            active = uiState.isWifiEnabled,
-                            onClick = onToggleWifi,
-                            modifier = Modifier.weight(1f),
-                        )
-                        QuickTile(
-                            icon = Icons.Rounded.SignalCellularAlt,
-                            label = "Données 5G",
-                            sub = if (uiState.isMobileDataEnabled) "Actif" else "Off",
-                            active = uiState.isMobileDataEnabled,
-                            onClick = onToggleMobileData,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickTile(
-                            icon = Icons.Rounded.Bluetooth,
-                            label = "Bluetooth",
-                            sub = if (uiState.isBluetoothEnabled) "Activé" else "Off",
-                            active = uiState.isBluetoothEnabled,
-                            onClick = onToggleBluetooth,
-                            modifier = Modifier.weight(1f),
-                        )
-                        QuickTile(
-                            icon = Icons.Rounded.DarkMode,
-                            label = "Thème sombre",
-                            sub = if (uiState.isDarkTheme) "Activé" else "Clair",
-                            active = uiState.isDarkTheme,
-                            onClick = onToggleDarkTheme,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickTile(
-                            icon = Icons.Rounded.FlashlightOn,
-                            label = "Lampe torche",
-                            sub = if (uiState.isFlashlightOn) "Allumée" else "Éteinte",
-                            active = uiState.isFlashlightOn,
-                            onClick = onToggleFlashlight,
-                            modifier = Modifier.weight(1f),
-                        )
-                        QuickTile(
-                            icon = Icons.Rounded.DoNotDisturbOn,
-                            label = "Ne pas déranger",
-                            sub = if (uiState.isDoNotDisturb) "Silence" else "Off",
-                            active = uiState.isDoNotDisturb,
-                            onClick = onToggleDnd,
-                            modifier = Modifier.weight(1f),
-                        )
+                // One UI Circular 3x2 Quick Settings Tiles
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.Wifi,
+                                label = "Wi-Fi",
+                                sub = if (uiState.isWifiEnabled) "Studio-5G" else "Désactivé",
+                                active = uiState.isWifiEnabled,
+                                onClick = onToggleWifi,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.SignalCellularAlt,
+                                label = "Données 5G",
+                                sub = if (uiState.isMobileDataEnabled) "Actif" else "Désactivé",
+                                active = uiState.isMobileDataEnabled,
+                                onClick = onToggleMobileData,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.Bluetooth,
+                                label = "Bluetooth",
+                                sub = if (uiState.isBluetoothEnabled) "Activé" else "Désactivé",
+                                active = uiState.isBluetoothEnabled,
+                                onClick = onToggleBluetooth,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.DarkMode,
+                                label = "Mode sombre",
+                                sub = if (uiState.isDarkTheme) "Activé" else "Clair",
+                                active = uiState.isDarkTheme,
+                                onClick = onToggleDarkTheme,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.FlashlightOn,
+                                label = "Torche",
+                                sub = if (uiState.isFlashlightOn) "Allumée" else "Éteinte",
+                                active = uiState.isFlashlightOn,
+                                onClick = onToggleFlashlight,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OneUiCircleTile(
+                                icon = Icons.Rounded.DoNotDisturbOn,
+                                label = "Ne pas dér.",
+                                sub = if (uiState.isDoNotDisturb) "Silence" else "Désactivé",
+                                active = uiState.isDoNotDisturb,
+                                onClick = onToggleDnd,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
-                // Brightness Slider
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                // One UI Rounded Pill Brightness Slider
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
                 ) {
-                    Icon(Icons.Rounded.BrightnessHigh, contentDescription = null, tint = Color(0xFFFBBF24))
-                    Slider(
-                        value = uiState.brightness,
-                        onValueChange = onBrightnessChange,
-                        valueRange = 0.2f..1f,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.BrightnessHigh, contentDescription = "Luminosité", tint = Color(0xFF7CC4FF))
+                        Slider(
+                            value = uiState.brightness,
+                            onValueChange = onBrightnessChange,
+                            valueRange = 0.2f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = ONE_UI_BLUE,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
 
                 // Notifications
@@ -381,7 +431,7 @@ fun QuickSettingsShade(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .clickable { onOpenThread(thread.id) },
                             color = Color.White.copy(alpha = 0.09f),
                         ) {
@@ -424,7 +474,10 @@ fun QuickSettingsShade(
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFFDE68A),
                     )
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
                         Icon(Icons.Rounded.ExpandLess, contentDescription = "Fermer", tint = Color.White)
                     }
                 }
@@ -434,7 +487,7 @@ fun QuickSettingsShade(
 }
 
 @Composable
-private fun QuickTile(
+private fun OneUiCircleTile(
     icon: ImageVector,
     label: String,
     sub: String,
@@ -442,39 +495,45 @@ private fun QuickTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
-        color = if (active) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.1f),
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Box(
+            modifier = Modifier
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(if (active) ONE_UI_BLUE else Color.White.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
-                tint = if (active) Color(0xFF151321) else Color.White,
-                modifier = Modifier.size(20.dp),
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
             )
-            Column {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                    color = if (active) Color(0xFF151321) else Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = sub,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = if (active) Color(0xFF151321).copy(alpha = 0.75f) else Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                )
-            }
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = sub,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = if (active) Color(0xFF7CC4FF) else Color.White.copy(alpha = 0.58f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -482,9 +541,29 @@ private fun QuickTile(
 fun AndroidLockScreen(
     uiState: PhoneUiState,
     onUnlock: () -> Unit,
+    onOpenCamera: () -> Unit = {},
+    onOpenPhone: () -> Unit = {},
+    onToggleMusicPlay: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
+    val currentTrack = uiState.tracks.getOrElse(uiState.currentTrackIndex) { uiState.tracks.first() }
+    val batteryStatusText = if (uiState.isCharging) {
+        "Charge rapide • ${uiState.batteryLevel}%"
+    } else {
+        "Batterie ${uiState.batteryLevel}%"
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { _, dragAmount ->
+                    if (dragAmount < -28f) {
+                        onUnlock()
+                    }
+                }
+            },
+    ) {
         AsyncDrawableImage(
             resId = R.drawable.img_phone_wallpaper_1796910324951,
             contentDescription = null,
@@ -497,39 +576,58 @@ fun AndroidLockScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(listOf(Color(0x880B0A14), Color(0xAA0B0A14))),
+                    Brush.verticalGradient(listOf(Color(0x88070B16), Color(0x440A1020), Color(0xCC060912))),
                 )
-                .padding(32.dp),
+                .padding(horizontal = 20.dp, vertical = 24.dp),
         ) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 48.dp),
+                    .padding(top = 42.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
                     tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = uiState.currentTimeText,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 68.sp, fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 72.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-2).sp,
+                    ),
                     color = Color.White,
                 )
                 Text(
                     text = uiState.currentDateText,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.88f),
                 )
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                ) {
+                    Text(
+                        text = batteryStatusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF7CC4FF),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
             }
 
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp),
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -538,11 +636,129 @@ fun AndroidLockScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFFDE68A),
                 )
+
                 Button(
                     onClick = onUnlock,
-                    modifier = Modifier.minimumInteractiveComponentSize(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        contentColor = Color.White,
+                    ),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("lock_unlock_button"),
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LockOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text("Déverrouiller OMISSI")
+                }
+
+                // One UI 7 Bottom Row: Phone Shortcut + Now Bar Pill + Camera Shortcut
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenPhone)
+                            .testTag("lock_shortcut_phone"),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = "Ouvrir Téléphone",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    // One UI 7 Now Bar Pill
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lock_now_bar"),
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xD8151E32),
+                        border = BorderStroke(1.dp, Color(0xFF0381FE).copy(alpha = 0.55f)),
+                        shadowElevation = 8.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(currentTrack.accentColor),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currentTrack.title,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (uiState.isMusicPlaying) "Now Bar • En lecture" else "Now Bar • ${uiState.batteryLevel}%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = Color(0xFF7CC4FF),
+                                    maxLines = 1,
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleMusicPlay,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isMusicPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (uiState.isMusicPlaying) "Pause" else "Lecture",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenCamera)
+                            .testTag("lock_shortcut_camera"),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = "Ouvrir Caméra",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -616,8 +832,9 @@ fun AndroidSystemNavBar(
     modifier: Modifier = Modifier,
 ) {
     val iconColor = if (isLightContent) Color.White else MaterialTheme.colorScheme.onSurface
-    val bgColor = if (isLightContent) Color(0xAA0D0B18) else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    val bgColor = if (isLightContent) Color(0xB8090C16) else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
 
+    // Samsung Galaxy One UI 3-button layout: Recents (|||) | Home (squircle) | Back (<)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -629,22 +846,23 @@ fun AndroidSystemNavBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         NavBarButton(
-            contentDescription = stringResource(R.string.nav_back_cd),
-            testTag = "system_nav_back",
-            onClick = onBack,
+            contentDescription = stringResource(R.string.nav_recents_cd),
+            testTag = "system_nav_recents",
+            onClick = onRecents,
         ) {
             Canvas(modifier = Modifier.size(16.dp)) {
-                val path = Path().apply {
-                    moveTo(size.width * 0.78f, size.height * 0.14f)
-                    lineTo(size.width * 0.18f, size.height * 0.50f)
-                    lineTo(size.width * 0.78f, size.height * 0.86f)
-                    close()
+                val strokeWidth = 2.dp.toPx()
+                val top = size.height * 0.14f
+                val bottom = size.height * 0.86f
+                listOf(0.22f, 0.50f, 0.78f).forEach { xf ->
+                    drawLine(
+                        color = iconColor,
+                        start = Offset(size.width * xf, top),
+                        end = Offset(size.width * xf, bottom),
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Round,
+                    )
                 }
-                drawPath(
-                    path = path,
-                    color = iconColor,
-                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-                )
             }
         }
 
@@ -654,26 +872,31 @@ fun AndroidSystemNavBar(
             onClick = onHome,
         ) {
             Canvas(modifier = Modifier.size(16.dp)) {
-                drawCircle(
+                drawRoundRect(
                     color = iconColor,
-                    radius = size.minDimension / 2f - 1.5.dp.toPx(),
+                    topLeft = Offset(1.5.dp.toPx(), 1.5.dp.toPx()),
+                    size = Size(size.width - 3.dp.toPx(), size.height - 3.dp.toPx()),
+                    cornerRadius = CornerRadius(5.5.dp.toPx(), 5.5.dp.toPx()),
                     style = Stroke(width = 2.dp.toPx()),
                 )
             }
         }
 
         NavBarButton(
-            contentDescription = stringResource(R.string.nav_recents_cd),
-            testTag = "system_nav_recents",
-            onClick = onRecents,
+            contentDescription = stringResource(R.string.nav_back_cd),
+            testTag = "system_nav_back",
+            onClick = onBack,
         ) {
-            Canvas(modifier = Modifier.size(15.dp)) {
-                drawRoundRect(
+            Canvas(modifier = Modifier.size(16.dp)) {
+                val path = Path().apply {
+                    moveTo(size.width * 0.68f, size.height * 0.16f)
+                    lineTo(size.width * 0.26f, size.height * 0.50f)
+                    lineTo(size.width * 0.68f, size.height * 0.84f)
+                }
+                drawPath(
+                    path = path,
                     color = iconColor,
-                    topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                    size = Size(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    style = Stroke(width = 2.dp.toPx()),
+                    style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
         }

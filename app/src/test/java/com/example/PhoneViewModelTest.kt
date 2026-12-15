@@ -422,6 +422,8 @@ class PhoneViewModelTest {
         assertEquals("Audio", com.example.device.categorizeMimeType("audio/mp4", "memo.m4a"))
         assertEquals("Documents", com.example.device.categorizeMimeType("application/pdf", "facture.pdf"))
         assertEquals("Installations", com.example.device.categorizeMimeType(null, "omissi.apk"))
+        assertEquals("1000 Go", com.example.device.formatBytesFr(1000L * 1024L * 1024L * 1024L))
+        assertEquals(1000L * 1024L * 1024L * 1024L, com.example.device.VirtualStorageStats.DEFAULT_VIRTUAL_QUOTA_BYTES)
     }
 
     @Test
@@ -530,6 +532,172 @@ class PhoneViewModelTest {
             assertEquals(PhoneAppId.HARDWARE, vm.uiState.value.activeApp)
             assertTrue(vm.handleSystemBack())
             assertNull(vm.uiState.value.activeApp)
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `personal cloud uploads real file, survives local deletion, restores exact bytes, and deletes cleanly`() {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val fakeRepo = FakeCloudSync()
+            val fakeBridge = FakeHardwareBridge()
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = fakeRepo,
+                            currentUserId = "uid_pc_1",
+                            currentUserEmail = "lacina@omissi.app",
+                            currentUserDisplayName = "KONE LACINA",
+                            updateChecker = null,
+                            hardwareBridge = fakeBridge,
+                            ioDispatcher = dispatcher,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+            assertEquals(1000L * 1024L * 1024L * 1024L, vm.uiState.value.personalCloudQuotaBytes)
+            assertEquals(1024L * 1024L * 1024L, vm.uiState.value.personalCloudServerSparkLimitBytes)
+
+            // Save a real file locally, then upload it to Personal Cloud
+            val originalBytes = "Archive personnelle OMISSI sans site tiers - 2026".toByteArray(Charsets.UTF_8)
+            val savedRec = fakeBridge.saveVirtualBytes("archive_privee.txt", "text/plain", originalBytes).getOrThrow()
+            vm.refreshHardwareAndVirtualStorage()
+            val fileEntry = vm.uiState.value.files.first { it.id == savedRec.id }
+
+            vm.uploadVirtualFileToPersonalCloud(fileEntry)
+            assertFalse(vm.uiState.value.isPersonalCloudBusy)
+            assertEquals(1, vm.uiState.value.personalCloudFiles.size)
+            val cloudFile = vm.uiState.value.personalCloudFiles.first()
+            assertEquals("archive_privee.txt", cloudFile.name)
+            assertEquals(originalBytes.size.toLong(), cloudFile.sizeBytes)
+
+            // Delete local file from virtual phone storage; Personal Cloud file must remain intact
+            vm.deleteFile(savedRec.id)
+            assertFalse(fakeBridge.loadVirtualFiles().any { it.id == savedRec.id })
+            assertEquals(1, vm.uiState.value.personalCloudFiles.size)
+
+            // Restore from Personal Cloud back to OMISSI and verify exact byte parity
+            vm.downloadPersonalCloudFileToDevice(cloudFile)
+            assertFalse(vm.uiState.value.isPersonalCloudBusy)
+            assertTrue(fakeBridge.loadVirtualFiles().any { it.name == "archive_privee.txt" })
+            assertTrue(fakeBridge.lastSavedBytes.contentEquals(originalBytes))
+
+            // Create a document directly on Personal Cloud
+            vm.createAndUploadTextNoteToCloud("Note_Cloud", "Contenu directement hébergé sur Firebase")
+            assertEquals(2, vm.uiState.value.personalCloudFiles.size)
+
+            // Delete from Personal Cloud removes it cleanly
+            vm.deletePersonalCloudFile(cloudFile.id)
+            assertEquals(1, vm.uiState.value.personalCloudFiles.size)
+            assertFalse(vm.uiState.value.personalCloudFiles.any { it.id == cloudFile.id })
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `self hosted independent server connects, enforces https for public urls, uploads, restores, and switches back to firebase`() {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            // URL validator: rejects public http://, normalizes public domain to https://, allows local LAN http://
+            assertTrue(com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("http://moncloud.example.com").isFailure)
+            assertEquals(
+                "https://cloud.omissi.net",
+                com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("cloud.omissi.net/").getOrThrow(),
+            )
+            assertEquals(
+                "http://192.168.1.42:3000",
+                com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("192.168.1.42:3000/").getOrThrow(),
+            )
+
+            val fakeRepo = FakeCloudSync()
+            val fakeBridge = FakeHardwareBridge()
+            val fakeServerStore = FakeCustomServerStore()
+            val fakeSelfHostedClient = FakeSelfHostedCloudClient(
+                serverName = "VPS Lacina 1 To",
+                totalBytes = 1000L * 1024L * 1024L * 1024L,
+            )
+
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = fakeRepo,
+                            currentUserId = "uid_sh_1",
+                            currentUserEmail = "lacina@omissi.app",
+                            currentUserDisplayName = "KONE LACINA",
+                            updateChecker = null,
+                            hardwareBridge = fakeBridge,
+                            ioDispatcher = dispatcher,
+                            customServerStore = fakeServerStore,
+                            selfHostedClient = fakeSelfHostedClient,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+
+            // First upload a doc to Firebase so we verify switching keeps Firebase & Self-Hosted lists isolated
+            vm.createAndUploadTextNoteToCloud("Note_Firebase", "Stockée sur Firebase")
+            assertEquals(1, vm.uiState.value.personalCloudFiles.size)
+
+            // Configure and activate independent self-hosted server
+            vm.configureSelfHostedServer("https://cloud.lacina.dev/", "secret_token_2026", enable = true)
+            assertTrue(vm.uiState.value.customServerEnabled)
+            assertTrue(vm.uiState.value.customServerConnected)
+            assertTrue(vm.uiState.value.customServerHasToken)
+            assertEquals("https://cloud.lacina.dev", vm.uiState.value.customServerUrl)
+            assertEquals("VPS Lacina 1 To", vm.uiState.value.customServerName)
+            assertEquals(1000L * 1024L * 1024L * 1024L, vm.uiState.value.customServerTotalBytes)
+            assertEquals(0, vm.uiState.value.personalCloudFiles.size)
+            assertEquals("secret_token_2026", fakeServerStore.loadConfig().authToken)
+
+            // Upload a local file & create a doc directly on the self-hosted server
+            val payload = "Données 100% souveraines sur mon VPS OMISSI".toByteArray(Charsets.UTF_8)
+            val localRec = fakeBridge.saveVirtualBytes("souverain.txt", "text/plain", payload).getOrThrow()
+            vm.refreshHardwareAndVirtualStorage()
+            val entry = vm.uiState.value.files.first { it.id == localRec.id }
+            vm.uploadVirtualFileToPersonalCloud(entry)
+
+            assertEquals(1, vm.uiState.value.personalCloudFiles.size)
+            val remoteFile = vm.uiState.value.personalCloudFiles.first()
+            assertEquals("souverain.txt", remoteFile.name)
+            assertEquals(payload.size.toLong(), vm.uiState.value.customServerUsedBytes)
+
+            // Restore from self-hosted server and verify exact bytes
+            vm.deleteFile(localRec.id)
+            vm.downloadPersonalCloudFileToDevice(remoteFile)
+            assertTrue(fakeBridge.lastSavedBytes.contentEquals(payload))
+
+            // Toggle off self-hosted -> immediately restores Firebase files list
+            vm.toggleSelfHostedServer(false)
+            assertFalse(vm.uiState.value.customServerEnabled)
+            assertEquals(1, vm.uiState.value.personalCloudFiles.size)
+            assertEquals("Note_Firebase.txt", vm.uiState.value.personalCloudFiles.first().name)
+
+            // Toggle back on -> syncs self-hosted files again and supports delete
+            vm.toggleSelfHostedServer(true)
+            assertTrue(vm.uiState.value.customServerEnabled)
+            assertEquals("souverain.txt", vm.uiState.value.personalCloudFiles.first().name)
+            vm.deletePersonalCloudFile(remoteFile.id)
+            assertEquals(0, vm.uiState.value.personalCloudFiles.size)
+            assertEquals(0L, vm.uiState.value.customServerUsedBytes)
         } finally {
             store.clear()
             kotlinx.coroutines.Dispatchers.resetMain()
@@ -675,6 +843,24 @@ private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {
         val bytes = payloadByPath[localPath] ?: "dummy".toByteArray()
         return Result.success(bytes to (mimeType ?: "application/octet-stream"))
     }
+
+    override fun prepareBytesForPersonalCloud(
+        localPath: String,
+        mimeType: String?,
+        maxCloudBytes: Long,
+    ): Result<Triple<ByteArray, String, String>> {
+        val bytes = payloadByPath[localPath] ?: "dummy".toByteArray()
+        val name = records.find { it.localPath == localPath }?.name ?: "fichier_cloud.bin"
+        return Result.success(Triple(bytes, mimeType ?: "application/octet-stream", name))
+    }
+
+    override fun prepareUriForPersonalCloud(
+        uri: android.net.Uri,
+        maxCloudBytes: Long,
+    ): Result<Triple<ByteArray, String, String>> {
+        val name = uri.lastPathSegment ?: "import_cloud.pdf"
+        return Result.success(Triple("uri_payload".toByteArray(), "application/pdf", name))
+    }
 }
 
 private class FakeVirtualAppStore : com.example.ui.phone.LocalVirtualAppStore {
@@ -730,6 +916,11 @@ private class FakeCloudSync(
     override fun observeCloudProviders(userId: String) =
         kotlinx.coroutines.flow.emptyFlow<List<com.example.cloud.OmissiCloudProviderDoc>>()
 
+    private val personalCloudFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.example.cloud.OmissiPersonalCloudFileDoc>>(emptyList())
+    private val personalCloudPayloads = mutableMapOf<String, ByteArray>()
+
+    override fun observePersonalCloudFiles(userId: String) = personalCloudFlow
+
     override suspend fun ensureInitialWorkspace(
         userId: String,
         displayName: String?,
@@ -776,6 +967,41 @@ private class FakeCloudSync(
         return Result.success(Unit)
     }
 
+    override suspend fun uploadPersonalCloudFile(
+        userId: String,
+        fileName: String,
+        mimeType: String,
+        category: String,
+        bytes: ByteArray,
+    ): Result<com.example.cloud.OmissiPersonalCloudFileDoc> {
+        val id = "pc_${personalCloudPayloads.size + 1}"
+        personalCloudPayloads[id] = bytes
+        val doc = com.example.cloud.OmissiPersonalCloudFileDoc(
+            id = id,
+            userId = userId,
+            name = fileName,
+            mimeType = mimeType,
+            category = category,
+            sizeBytes = bytes.size.toLong(),
+            sizeLabel = com.example.device.formatBytesFr(bytes.size.toLong()),
+            chunkCount = 1,
+        )
+        personalCloudFlow.value = listOf(doc) + personalCloudFlow.value
+        return Result.success(doc)
+    }
+
+    override suspend fun downloadPersonalCloudFile(userId: String, cloudFileId: String): Result<ByteArray> {
+        val bytes = personalCloudPayloads[cloudFileId]
+            ?: return Result.failure(IllegalArgumentException("Fichier introuvable"))
+        return Result.success(bytes)
+    }
+
+    override suspend fun deletePersonalCloudFile(userId: String, cloudFileId: String): Result<Unit> {
+        personalCloudPayloads.remove(cloudFileId)
+        personalCloudFlow.value = personalCloudFlow.value.filterNot { it.id == cloudFileId }
+        return Result.success(Unit)
+    }
+
     override suspend fun publishSharedDrop(
         userId: String,
         senderName: String,
@@ -803,5 +1029,66 @@ private class FakeCloudSync(
         val doc = sharedDrops[shareCode]
             ?: return Result.failure(IllegalArgumentException("Code introuvable"))
         return Result.success(doc)
+    }
+}
+
+private class FakeCustomServerStore : com.example.cloud.CustomServerConfigStore {
+    private var config = com.example.cloud.CustomServerConfig()
+    override fun loadConfig() = config
+    override fun saveConfig(config: com.example.cloud.CustomServerConfig) {
+        this.config = config
+    }
+}
+
+private class FakeSelfHostedCloudClient(
+    private val serverName: String = "Serveur Test",
+    private val totalBytes: Long = 1000L * 1024L * 1024L * 1024L,
+) : com.example.cloud.SelfHostedCloudClient {
+    private val files = mutableListOf<com.example.cloud.SelfHostedCloudFile>()
+    private val payloads = mutableMapOf<String, ByteArray>()
+
+    override suspend fun testHealth(serverUrl: String, authToken: String): Result<com.example.cloud.SelfHostedHealth> =
+        Result.success(
+            com.example.cloud.SelfHostedHealth(
+                serverName = serverName,
+                usedBytes = payloads.values.sumOf { it.size.toLong() },
+                totalBytes = totalBytes,
+            ),
+        )
+
+    override suspend fun listFiles(serverUrl: String, authToken: String): Result<List<com.example.cloud.SelfHostedCloudFile>> =
+        Result.success(files.toList())
+
+    override suspend fun uploadFile(
+        serverUrl: String,
+        authToken: String,
+        fileName: String,
+        mimeType: String,
+        category: String,
+        bytes: ByteArray,
+    ): Result<com.example.cloud.SelfHostedCloudFile> {
+        val id = "sh_${payloads.size + 1}"
+        payloads[id] = bytes
+        val item = com.example.cloud.SelfHostedCloudFile(
+            id = id,
+            name = fileName,
+            mimeType = mimeType,
+            category = category,
+            sizeBytes = bytes.size.toLong(),
+            dateLabel = "À l'instant",
+        )
+        files.add(0, item)
+        return Result.success(item)
+    }
+
+    override suspend fun downloadFile(serverUrl: String, authToken: String, fileId: String): Result<ByteArray> {
+        val bytes = payloads[fileId] ?: return Result.failure(IllegalArgumentException("Introuvable"))
+        return Result.success(bytes)
+    }
+
+    override suspend fun deleteFile(serverUrl: String, authToken: String, fileId: String): Result<Unit> {
+        payloads.remove(fileId)
+        files.removeAll { it.id == fileId }
+        return Result.success(Unit)
     }
 }

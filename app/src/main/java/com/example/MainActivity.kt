@@ -20,8 +20,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.cloud.HttpSelfHostedCloudClient
 import com.example.cloud.OmissiAuthScreen
 import com.example.cloud.OmissiCloudRepository
+import com.example.cloud.SharedPreferencesCustomServerStore
 import com.example.cloud.attemptAutoSignIn
 import com.example.cloud.authStateFlow
 import com.example.cloud.signOutUser
@@ -85,6 +87,8 @@ private fun OmissiAppContent() {
                         localPinStore = SharedPreferencesPinStore(app, scopeKey = "local"),
                         hardwareBridge = AndroidDeviceHardwareBridge(app),
                         localVirtualAppStore = SharedPreferencesVirtualAppStore(app, scopeKey = "local"),
+                        customServerStore = SharedPreferencesCustomServerStore(app, scopeKey = "local"),
+                        selfHostedClient = HttpSelfHostedCloudClient(),
                     )
                 }
             },
@@ -138,6 +142,8 @@ private fun OmissiAppContent() {
                             localPinStore = SharedPreferencesPinStore(app, scopeKey = "user_${user.uid}"),
                             hardwareBridge = AndroidDeviceHardwareBridge(app),
                             localVirtualAppStore = SharedPreferencesVirtualAppStore(app, scopeKey = "user_${user.uid}"),
+                            customServerStore = SharedPreferencesCustomServerStore(app, scopeKey = "user_${user.uid}"),
+                            selfHostedClient = HttpSelfHostedCloudClient(),
                         )
                     }
                 },

@@ -14,7 +14,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -63,6 +65,7 @@ fun PhoneRootScreen(
 ) {
     val unreadMessages = uiState.messageThreads.sumOf { it.unreadCount }
     var pendingShareVoiceFile by remember { mutableStateOf<FileEntry?>(null) }
+    var isEdgePanelOpen by remember { mutableStateOf(false) }
     val isLauncherLightContent = uiState.activeApp == null ||
         uiState.activeApp == PhoneAppId.VAULT ||
         uiState.activeApp == PhoneAppId.CALCULATOR ||
@@ -76,12 +79,17 @@ fun PhoneRootScreen(
         uiState.isDarkTheme
 
     BackHandler(
-        enabled = uiState.activeApp != null ||
+        enabled = isEdgePanelOpen ||
+            uiState.activeApp != null ||
             uiState.showRecents ||
             uiState.isQuickSettingsOpen ||
             uiState.isAppDrawerOpen,
     ) {
-        viewModel.handleSystemBack()
+        if (isEdgePanelOpen) {
+            isEdgePanelOpen = false
+        } else {
+            viewModel.handleSystemBack()
+        }
     }
 
     Box(
@@ -100,7 +108,10 @@ fun PhoneRootScreen(
                 isLightContent = isLauncherLightContent,
                 unreadCount = unreadMessages,
                 activeSpace = uiState.activeSpace,
-                onOpenQuickSettings = viewModel::toggleQuickSettings,
+                onOpenQuickSettings = {
+                    isEdgePanelOpen = false
+                    viewModel.toggleQuickSettings()
+                },
             )
 
             Box(
@@ -249,7 +260,8 @@ fun PhoneRootScreen(
                             onDismissStatus = viewModel::dismissVirtualStatusMessage,
                             onOpenCamera = { viewModel.openApp(PhoneAppId.CAMERA) },
                             onOpenRecorder = { viewModel.openApp(PhoneAppId.RECORDER) },
-                            onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
+                            onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.CLOUD) },
+                            onUploadToPersonalCloud = viewModel::uploadVirtualFileToPersonalCloud,
                             onShareToThread = { threadId, file, note -> viewModel.shareVirtualFileToThread(threadId, file, note) },
                             onShareToNewRecipient = { name, phone, file, note ->
                                 val tid = viewModel.openNewChatThread(name, phone)
@@ -299,12 +311,27 @@ fun PhoneRootScreen(
                             onRefreshTelemetry = viewModel::refreshHardwareAndVirtualStorage,
                             onImportPhysicalUris = viewModel::importPhysicalUris,
                             onOpenFilesApp = { viewModel.openApp(PhoneAppId.FILES) },
+                            onOpenPersonalCloud = { viewModel.openApp(PhoneAppId.CLOUD) },
                             onOpenCameraApp = { viewModel.openApp(PhoneAppId.CAMERA) },
                             onOpenVoiceApp = { viewModel.openApp(PhoneAppId.RECORDER) },
                             onOpenDiagnostics = { viewModel.openApp(PhoneAppId.HARDWARE) },
                             onToggleCloudProvider = viewModel::toggleCloudProvider,
                             onOpenCloudProvider = viewModel::openCloudPortal,
                             onDismissCloudError = viewModel::dismissCloudError,
+                        )
+
+                        PhoneAppId.CLOUD -> PersonalCloudScreen(
+                            uiState = uiState,
+                            onUploadPhysicalUris = viewModel::uploadPhysicalUrisToPersonalCloud,
+                            onUploadVirtualFile = viewModel::uploadVirtualFileToPersonalCloud,
+                            onCreateCloudDocument = viewModel::createAndUploadTextNoteToCloud,
+                            onDownloadToDevice = viewModel::downloadPersonalCloudFileToDevice,
+                            onDeleteCloudFile = viewModel::deletePersonalCloudFile,
+                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
+                            onOpenFilesApp = { viewModel.openApp(PhoneAppId.FILES) },
+                            onConfigureSelfHostedServer = viewModel::configureSelfHostedServer,
+                            onToggleSelfHostedServer = viewModel::toggleSelfHostedServer,
+                            onRefreshSelfHostedCloud = { viewModel.refreshSelfHostedCloud(silent = false) },
                         )
 
                         PhoneAppId.HARDWARE -> DeviceDiagnosticsScreen(
@@ -396,7 +423,7 @@ fun PhoneRootScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "Mise à jour OMISSI ${updateAvailable.info.versionName}",
+                                text = "Mise à jour OMISSI ${updateAvailable.info.versionName} (sans désinstaller)",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
                                 modifier = Modifier.weight(1f),
@@ -469,13 +496,53 @@ fun PhoneRootScreen(
                         onDismiss = viewModel::closeQuickSettings,
                     )
                 }
+
+                if (!uiState.isScreenLocked &&
+                    !uiState.isQuickSettingsOpen &&
+                    !uiState.showRecents &&
+                    !uiState.isAppDrawerOpen &&
+                    !isEdgePanelOpen
+                ) {
+                    GalaxyEdgeHandle(
+                        onOpenEdgePanel = { isEdgePanelOpen = true },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isEdgePanelOpen && !uiState.isScreenLocked && !uiState.isQuickSettingsOpen && !uiState.showRecents,
+                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(tween(180)),
+                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(tween(150)),
+                ) {
+                    GalaxyEdgePanelOverlay(
+                        uiState = uiState,
+                        onOpenApp = viewModel::openApp,
+                        onToggleFlashlight = viewModel::toggleFlashlight,
+                        onToggleDarkTheme = viewModel::toggleDarkTheme,
+                        onOptimizeMemory = viewModel::optimizeMemory,
+                        onLockScreen = viewModel::lockScreen,
+                        onDismiss = { isEdgePanelOpen = false },
+                    )
+                }
             }
 
             AndroidSystemNavBar(
                 isLightContent = isLauncherLightContent,
-                onBack = { viewModel.handleSystemBack() },
-                onHome = { viewModel.goHome() },
-                onRecents = { viewModel.toggleRecents() },
+                onBack = {
+                    if (isEdgePanelOpen) {
+                        isEdgePanelOpen = false
+                    } else {
+                        viewModel.handleSystemBack()
+                    }
+                },
+                onHome = {
+                    isEdgePanelOpen = false
+                    viewModel.goHome()
+                },
+                onRecents = {
+                    isEdgePanelOpen = false
+                    viewModel.toggleRecents()
+                },
             )
         }
 
@@ -487,6 +554,15 @@ fun PhoneRootScreen(
             AndroidLockScreen(
                 uiState = uiState,
                 onUnlock = viewModel::unlockScreen,
+                onOpenCamera = {
+                    viewModel.unlockScreen()
+                    viewModel.openApp(PhoneAppId.CAMERA)
+                },
+                onOpenPhone = {
+                    viewModel.unlockScreen()
+                    viewModel.openApp(PhoneAppId.PHONE)
+                },
+                onToggleMusicPlay = viewModel::toggleMusicPlay,
             )
         }
 

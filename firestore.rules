@@ -110,6 +110,25 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidPersonalCloudFile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100 &&
+             data.category is string && data.category in ['Images', 'Audio', 'Documents', 'Installations'] &&
+             data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 5242880 &&
+             data.sizeLabel is string && data.sizeLabel.size() >= 1 && data.sizeLabel.size() <= 40 &&
+             data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 16 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudChunk(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 15 &&
+             data.data is string && data.data.size() >= 1 && data.data.size() <= 640000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get, list: if isOwner(userId);
 
@@ -214,6 +233,35 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(providerId);
+      }
+
+      match /personalCloud/{cloudFileId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(cloudFileId);
+        allow create: if isOwner(userId) && isValidId(cloudFileId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'mimeType', 'category',
+                           'sizeBytes', 'sizeLabel', 'chunkCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'mimeType', 'category',
+                           'sizeBytes', 'sizeLabel', 'chunkCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPersonalCloudFile(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(cloudFileId);
+
+        match /chunks/{chunkId} {
+          allow list: if isOwner(userId);
+          allow get: if isOwner(userId) && isValidId(cloudFileId) && isValidId(chunkId);
+          allow create: if isOwner(userId) && isValidId(cloudFileId) && isValidId(chunkId) &&
+                           incoming().keys().hasAll(['userId', 'chunkIndex', 'data', 'createdAt']) &&
+                           incoming().keys().hasOnly(['userId', 'chunkIndex', 'data', 'createdAt']) &&
+                           isValidCloudChunk(incoming()) &&
+                           exists(/databases/$(database)/documents/users/$(userId)/personalCloud/$(cloudFileId));
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(cloudFileId) && isValidId(chunkId);
+        }
       }
     }
 

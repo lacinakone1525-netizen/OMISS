@@ -109,6 +109,31 @@ data class OmissiSharedDropDoc(
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class OmissiPersonalCloudFileDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val mimeType: String = "",
+    val category: String = "",
+    val sizeBytes: Long = 0L,
+    val sizeLabel: String = "",
+    val chunkCount: Int = 1,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiCloudChunkDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val chunkIndex: Int = 0,
+    val data: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
 interface OmissiCloudSync {
     fun observeProfile(userId: String): Flow<OmissiProfileDoc?>
     fun observeNotes(userId: String): Flow<List<OmissiNoteDoc>>
@@ -116,6 +141,7 @@ interface OmissiCloudSync {
     fun observeSecrets(userId: String): Flow<List<OmissiSecretDoc>>
     fun observeFiles(userId: String): Flow<List<OmissiFileDoc>>
     fun observeCloudProviders(userId: String): Flow<List<OmissiCloudProviderDoc>>
+    fun observePersonalCloudFiles(userId: String): Flow<List<OmissiPersonalCloudFileDoc>>
 
     suspend fun ensureInitialWorkspace(
         userId: String,
@@ -136,6 +162,24 @@ interface OmissiCloudSync {
     suspend fun addFile(userId: String, file: FileEntry): Result<Unit>
     suspend fun deleteFile(userId: String, fileId: String): Result<Unit>
     suspend fun setCloudProviderEnabled(userId: String, providerId: String, enabled: Boolean): Result<Unit>
+
+    suspend fun uploadPersonalCloudFile(
+        userId: String,
+        fileName: String,
+        mimeType: String,
+        category: String,
+        bytes: ByteArray,
+    ): Result<OmissiPersonalCloudFileDoc>
+
+    suspend fun downloadPersonalCloudFile(
+        userId: String,
+        cloudFileId: String,
+    ): Result<ByteArray>
+
+    suspend fun deletePersonalCloudFile(
+        userId: String,
+        cloudFileId: String,
+    ): Result<Unit>
 
     suspend fun publishSharedDrop(
         userId: String,

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -289,6 +290,7 @@ fun FilesAppScreen(
     onOpenCamera: () -> Unit = {},
     onOpenRecorder: () -> Unit = {},
     onOpenCloudExtensions: () -> Unit = {},
+    onUploadToPersonalCloud: (FileEntry) -> Unit = {},
     onShareToThread: (String, FileEntry, String) -> Unit = { _, _, _ -> },
     onShareToNewRecipient: (String, String, FileEntry, String) -> Unit = { _, _, _, _ -> },
     onShareToVault: (FileEntry) -> Unit = {},
@@ -385,7 +387,7 @@ fun FilesAppScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "Espace virtuel : ${formatBytesFr(stats.totalUsedBytes)} / 2 Go (${stats.totalFilesCount} fichiers réels)",
+                            text = "Espace virtuel : ${formatBytesFr(stats.totalUsedBytes)} / ${formatBytesFr(stats.virtualQuotaBytes)} (${stats.totalFilesCount} fichiers réels)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -505,14 +507,15 @@ fun FilesAppScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "files_cloud_extensions_banner") {
-                    val totalFreeGb = SamplePhoneData.reliableCloudProviders.sumOf { it.freeGb }
-                    val activeCount = uiState.activeCloudProviderIds.size
+                    val personalCount = uiState.personalCloudFiles.size
+                    val personalBytes = uiState.personalCloudFiles.sumOf { it.sizeBytes }
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = Color(0x1F38BDF8)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = onOpenCloudExtensions),
+                            .clickable(onClick = onOpenCloudExtensions)
+                            .testTag("files_personal_cloud_banner"),
                     ) {
                         Row(
                             modifier = Modifier
@@ -528,11 +531,11 @@ fun FilesAppScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Étendre le stockage (+$totalFreeGb Go gratuits)",
+                                    text = "Mon Cloud Personnel OMISSI",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 )
                                 Text(
-                                    text = "${SamplePhoneData.reliableCloudProviders.size} sites fiables intégrés • $activeCount activé(s)",
+                                    text = "$personalCount fichier(s) • ${formatBytesFr(personalBytes)} en ligne (sans site tiers)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -621,6 +624,18 @@ fun FilesAppScreen(
                                     ) {
                                         Icon(Icons.Rounded.FileOpen, contentDescription = "Ouvrir ${file.name}")
                                     }
+                                }
+                                IconButton(
+                                    onClick = { onUploadToPersonalCloud(file) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("file_upload_cloud_${file.id}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudUpload,
+                                        contentDescription = "Sauvegarder ${file.name} sur Mon Cloud",
+                                        tint = Color(0xFF38BDF8),
+                                    )
                                 }
                                 IconButton(
                                     onClick = { shareTargetFile = file },

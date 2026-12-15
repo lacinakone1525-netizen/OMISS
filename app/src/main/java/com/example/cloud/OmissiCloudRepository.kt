@@ -3,11 +3,14 @@ package com.example.cloud
 import android.content.Context
 import androidx.compose.ui.graphics.toArgb
 import com.example.R
+import com.example.device.OmissiBase64
+import com.example.device.formatBytesFr
 import com.example.ui.phone.FileEntry
 import com.example.ui.phone.NoteItem
 import com.example.ui.phone.TodoTask
 import com.example.ui.phone.VaultSecret
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -114,6 +117,9 @@ class OmissiCloudRepository(
 
     override fun observeCloudProviders(userId: String): Flow<List<OmissiCloudProviderDoc>> =
         observeSubcollection(userId, "cloudProviders", OmissiCloudProviderDoc::class.java)
+
+    override fun observePersonalCloudFiles(userId: String): Flow<List<OmissiPersonalCloudFileDoc>> =
+        observeSubcollection(userId, "personalCloud", OmissiPersonalCloudFileDoc::class.java)
 
     private fun <T : Any> observeSubcollection(
         userId: String,
@@ -561,6 +567,178 @@ class OmissiCloudRepository(
         }
     }
 
+    override suspend fun uploadPersonalCloudFile(
+        userId: String,
+        fileName: String,
+        mimeType: String,
+        category: String,
+        bytes: ByteArray,
+    ): Result<OmissiPersonalCloudFileDoc> {
+        val cleanName = fileName.trim().ifBlank { "fichier_omissi" }.take(120)
+        val cloudFileId = "pc_${System.currentTimeMillis()}_${kotlin.math.abs(cleanName.hashCode())}"
+        val path = "users/$userId/personalCloud/$cloudFileId"
+        return try {
+            val uid = requireUserId(userId)
+            require(bytes.isNotEmpty()) { "Le fichier est vide." }
+            require(bytes.size <= MAX_PERSONAL_CLOUD_BYTES) {
+                "Taille maximale dépassée (5 Mo par fichier pour Mon Cloud Personnel)."
+            }
+            require(isValidDocId(cloudFileId)) { "Identifiant de fichier Cloud invalide" }
+
+            val safeCategory = if (category in ALLOWED_DROP_CATEGORIES) category else "Documents"
+            val safeMime = mimeType.trim().ifBlank { "application/octet-stream" }.take(100)
+            val sizeLabel = formatBytesFr(bytes.size.toLong()).take(40)
+
+            val rawChunks = mutableListOf<String>()
+            var offset = 0
+            while (offset < bytes.size) {
+                val end = kotlin.math.min(offset + PERSONAL_CLOUD_CHUNK_BYTES, bytes.size)
+                val slice = bytes.copyOfRange(offset, end)
+                rawChunks += OmissiBase64.encode(slice)
+                offset = end
+            }
+            val chunkCount = rawChunks.size
+            require(chunkCount in 1..MAX_PERSONAL_CLOUD_CHUNKS) {
+                "Nombre de fragments invalide ($chunkCount)."
+            }
+
+            val fileDocRef = db.collection("users").document(uid)
+                .collection("personalCloud").document(cloudFileId)
+
+            // 1. Write parent metadata first so Firestore chunk Parent Gate check passes
+            val metaPayload = mapOf(
+                "userId" to uid,
+                "name" to cleanName,
+                "mimeType" to safeMime,
+                "category" to safeCategory,
+                "sizeBytes" to bytes.size.toLong(),
+                "sizeLabel" to sizeLabel,
+                "chunkCount" to chunkCount,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            fileDocRef.set(metaPayload).await()
+
+            // 2. Write ordered Base64 slices in small batches (<= 4 docs per batch)
+            try {
+                rawChunks.withIndex().chunked(4).forEach { group ->
+                    val batch = db.batch()
+                    group.forEach { (idx, encodedChunk) ->
+                        val chunkRef = fileDocRef.collection("chunks").document("chunk_$idx")
+                        batch.set(
+                            chunkRef,
+                            mapOf(
+                                "userId" to uid,
+                                "chunkIndex" to idx,
+                                "data" to encodedChunk,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                            ),
+                        )
+                    }
+                    batch.commit().await()
+                }
+            } catch (chunkErr: Exception) {
+                // Best-effort cleanup of orphaned chunks + parent metadata if upload fails partway
+                runCatching {
+                    val writtenChunks = fileDocRef.collection("chunks").get().await()
+                    if (!writtenChunks.isEmpty) {
+                        val cleanupBatch = db.batch()
+                        writtenChunks.documents.forEach { cleanupBatch.delete(it.reference) }
+                        cleanupBatch.commit().await()
+                    }
+                    fileDocRef.delete().await()
+                }
+                throw chunkErr
+            }
+
+            Result.success(
+                OmissiPersonalCloudFileDoc(
+                    id = cloudFileId,
+                    userId = uid,
+                    name = cleanName,
+                    mimeType = safeMime,
+                    category = safeCategory,
+                    sizeBytes = bytes.size.toLong(),
+                    sizeLabel = sizeLabel,
+                    chunkCount = chunkCount,
+                    createdAt = Timestamp.now(),
+                    updatedAt = Timestamp.now(),
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun downloadPersonalCloudFile(
+        userId: String,
+        cloudFileId: String,
+    ): Result<ByteArray> {
+        val path = "users/$userId/personalCloud/$cloudFileId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(cloudFileId)) { "Identifiant de fichier Cloud invalide" }
+            val fileDocRef = db.collection("users").document(uid)
+                .collection("personalCloud").document(cloudFileId)
+            val metaSnap = fileDocRef.get().await()
+            if (!metaSnap.exists()) {
+                return Result.failure(IllegalArgumentException("Fichier introuvable sur votre Cloud personnel."))
+            }
+            val meta = metaSnap.toObject(
+                OmissiPersonalCloudFileDoc::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            ) ?: return Result.failure(IllegalStateException("Métadonnées du fichier illisibles."))
+
+            val chunkSnap = fileDocRef.collection("chunks").get().await()
+            val chunks = chunkSnap.toObjects(
+                OmissiCloudChunkDoc::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            ).sortedBy { it.chunkIndex }
+
+            require(chunks.isNotEmpty() && chunks.size >= meta.chunkCount) {
+                "Fragments incomplets sur le Cloud (${chunks.size}/${meta.chunkCount})."
+            }
+
+            val out = java.io.ByteArrayOutputStream(meta.sizeBytes.toInt().coerceAtLeast(1024))
+            chunks.forEach { chunk ->
+                out.write(OmissiBase64.decode(chunk.data))
+            }
+            Result.success(out.toByteArray())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.GET, path))
+        }
+    }
+
+    override suspend fun deletePersonalCloudFile(
+        userId: String,
+        cloudFileId: String,
+    ): Result<Unit> {
+        val path = "users/$userId/personalCloud/$cloudFileId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(cloudFileId)) { "Identifiant de fichier Cloud invalide" }
+            val fileDocRef = db.collection("users").document(uid)
+                .collection("personalCloud").document(cloudFileId)
+
+            val chunksSnap = fileDocRef.collection("chunks").get().await()
+            chunksSnap.documents.chunked(400).forEach { group ->
+                val batch = db.batch()
+                group.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            fileDocRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.DELETE, path))
+        }
+    }
+
     private fun generateDropCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val random = SecureRandom()
@@ -576,5 +754,8 @@ class OmissiCloudRepository(
         val DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]+$")
         val DROP_CODE_REGEX = Regex("^[A-Z0-9]{6,16}$")
         val ALLOWED_DROP_CATEGORIES = setOf("Images", "Audio", "Documents", "Installations")
+        const val PERSONAL_CLOUD_CHUNK_BYTES = 400_000
+        const val MAX_PERSONAL_CLOUD_BYTES = 5_242_880
+        const val MAX_PERSONAL_CLOUD_CHUNKS = 16
     }
 }

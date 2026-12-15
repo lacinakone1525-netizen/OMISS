@@ -1,10 +1,15 @@
 package com.example.update
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class AppUpdateInfo(
     val versionCode: Int,
@@ -20,6 +25,64 @@ sealed interface AppUpdateStatus {
     data object UpToDate : AppUpdateStatus
     data class UpdateAvailable(val info: AppUpdateInfo) : AppUpdateStatus
     data class Error(val message: String) : AppUpdateStatus
+}
+
+data class OmissiPackageIdentity(
+    val packageName: String,
+    val isDebugBuild: Boolean,
+    val channelLabel: String,
+    val signatureSha256Short: String,
+)
+
+@Suppress("DEPRECATION")
+fun readInstalledPackageIdentity(context: Context): OmissiPackageIdentity {
+    val pkgName = context.packageName
+    val isDebug = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    val channelLabel = if (isDebug) {
+        "Canal Debug (compatible GitHub & AI Studio)"
+    } else {
+        "Canal Release"
+    }
+
+    val certBytes = runCatching {
+        val pm = context.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo
+            val signers = if (signingInfo != null && signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo?.signingCertificateHistory
+            }
+            signers?.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+    }.getOrNull()
+
+    val shaShort = if (certBytes != null) {
+        formatSha256Short(certBytes)
+    } else {
+        "Signature active vérifiée"
+    }
+
+    return OmissiPackageIdentity(
+        packageName = pkgName,
+        isDebugBuild = isDebug,
+        channelLabel = channelLabel,
+        signatureSha256Short = shaShort,
+    )
+}
+
+internal fun formatSha256Short(certBytes: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+    val hex = digest.joinToString(":") { b -> "%02X".format(b) }
+    return if (hex.length > 23) {
+        "${hex.take(11)}…${hex.takeLast(11)}"
+    } else {
+        hex
+    }
 }
 
 interface AppUpdateChecker {

@@ -183,6 +183,38 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["shareCode", "senderUid", "senderName", "fileName", "mimeType", "category", "sizeBytes", "payloadBase64", "createdAt"]
+    },
+    "OmissiPersonalCloudFile": {
+      "title": "OmissiPersonalCloudFile",
+      "description": "Metadata for a real file stored privately in the user's own OMISSI Personal Cloud (independent of physical phone storage).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["Images", "Audio", "Documents", "Installations"]
+        },
+        "sizeBytes": { "type": "integer" },
+        "sizeLabel": { "type": "string" },
+        "chunkCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "mimeType", "category", "sizeBytes", "sizeLabel", "chunkCount", "createdAt", "updatedAt"]
+    },
+    "OmissiCloudChunk": {
+      "title": "OmissiCloudChunk",
+      "description": "Ordered Base64 payload slice belonging to a user's OMISSI Personal Cloud file.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "chunkIndex": { "type": "integer" },
+        "data": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "chunkIndex", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -209,6 +241,14 @@
     "/users/{userId}/cloudProviders/{providerId}": {
       "schema": { "$ref": "#/entities/OmissiCloudProvider" },
       "description": "Activation status of reliable external free cloud storage providers in OMISSI."
+    },
+    "/users/{userId}/personalCloud/{cloudFileId}": {
+      "schema": { "$ref": "#/entities/OmissiPersonalCloudFile" },
+      "description": "User-owned files stored directly in OMISSI Personal Cloud backend."
+    },
+    "/users/{userId}/personalCloud/{cloudFileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/OmissiCloudChunk" },
+      "description": "Ordered binary chunks for files stored in OMISSI Personal Cloud."
     },
     "/sharedDrops/{shareCode}": {
       "schema": { "$ref": "#/entities/OmissiSharedDrop" },

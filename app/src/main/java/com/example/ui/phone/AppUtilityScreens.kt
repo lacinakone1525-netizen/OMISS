@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.update.AppUpdateStatus
 import com.example.update.GitHubReleaseUpdateChecker
+import com.example.update.readInstalledPackageIdentity
 
 @Composable
 fun SettingsAppScreen(
@@ -525,6 +526,7 @@ fun SettingsAppScreen(
             }
 
             val updateStatus = uiState.appUpdateStatus
+            val packageIdentity = remember(context) { readInstalledPackageIdentity(context) }
 
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -551,10 +553,39 @@ fun SettingsAppScreen(
                             tint = if (updateStatus is AppUpdateStatus.UpdateAvailable) Color(0xFFF59E0B) else Color(0xFF38BDF8),
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Mises à jour & Partage", style = MaterialTheme.typography.titleMedium)
+                            Text("Mise à jour sans désinstallation", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 text = "Version installée : ${uiState.appVersionLabel}",
                                 style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "${packageIdentity.channelLabel} • ${packageIdentity.packageName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "Signature SHA-256 : ${packageIdentity.signatureSha256Short}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "Utilisez toujours le même canal (Téléchargement APK Debug ou GitHub Releases) : Android affichera « Mettre à jour » sans rien désinstaller ni effacer vos données.",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -565,7 +596,7 @@ fun SettingsAppScreen(
                         AppUpdateStatus.Checking -> "Vérification des mises à jour en cours…"
                         AppUpdateStatus.UpToDate -> "Votre application OMISSI est à jour."
                         is AppUpdateStatus.UpdateAvailable ->
-                            "Nouvelle version ${updateStatus.info.versionName} disponible !"
+                            "Nouvelle version ${updateStatus.info.versionName} prête (mise à jour directe sans désinstaller) !"
                         is AppUpdateStatus.Error ->
                             "Vérification indisponible (${updateStatus.message})"
                     }
@@ -596,7 +627,7 @@ fun SettingsAppScreen(
                                 .minimumInteractiveComponentSize()
                                 .testTag("settings_download_update_button"),
                         ) {
-                            Text("Télécharger la mise à jour (${updateStatus.info.versionName})")
+                            Text("Mettre à jour (${updateStatus.info.versionName}) sans désinstaller")
                         }
                     }
 

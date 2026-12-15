@@ -13,8 +13,8 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    val ciVersionCode = providers.gradleProperty("omissiVersionCode").orNull?.toIntOrNull() ?: 1
-    val ciVersionName = providers.gradleProperty("omissiVersionName").orNull?.takeIf { it.isNotBlank() } ?: "1.0"
+    val ciVersionCode = providers.gradleProperty("omissiVersionCode").orNull?.toIntOrNull() ?: 100
+    val ciVersionName = providers.gradleProperty("omissiVersionName").orNull?.takeIf { it.isNotBlank() } ?: "2.0.0"
     applicationId = "com.aistudio.basbousaweb.krmvqt"
     minSdk = 24
     targetSdk = 36

@@ -82,6 +82,7 @@ fun AppMemoryScreen(
     onRefreshTelemetry: () -> Unit = {},
     onImportPhysicalUris: (List<android.net.Uri>) -> Unit = {},
     onOpenFilesApp: () -> Unit = {},
+    onOpenPersonalCloud: () -> Unit = {},
     onOpenCameraApp: () -> Unit = {},
     onOpenVoiceApp: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
@@ -91,6 +92,7 @@ fun AppMemoryScreen(
     modifier: Modifier = Modifier,
 ) {
     var selectedCloudCategory by remember { mutableStateOf(CloudStorageCategory.ALL) }
+    var showExternalCloudSites by remember { mutableStateOf(false) }
     val filteredCloudProviders = remember(selectedCloudCategory) {
         if (selectedCloudCategory == CloudStorageCategory.ALL) {
             SamplePhoneData.reliableCloudProviders
@@ -290,7 +292,7 @@ fun AppMemoryScreen(
                         }
 
                         Text(
-                            text = "Espace personnel confortable : vos photos CaméraX, mémos micro et fichiers importés du téléphone sont accessibles, partageables et exportables à tout moment.",
+                            text = "Plafond virtuel OMISSI configuré à 1 000 Go (1 To) : vos photos CaméraX, mémos micro et fichiers importés restent stockés dans la limite de l'espace libre réel de votre téléphone (${String.format(Locale.FRANCE, "%.1f", physicalFreeGb)} Go dispo) ou du Cloud.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.78f),
                         )
@@ -310,7 +312,7 @@ fun AppMemoryScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "Coffre local : ${formatBytesFr(vStats.totalUsedBytes)} / 2 Go",
+                                text = "Volume virtuel : ${formatBytesFr(vStats.totalUsedBytes)} / ${formatBytesFr(vStats.virtualQuotaBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.8f),
                             )
@@ -538,14 +540,100 @@ fun AppMemoryScreen(
                 }
             }
 
-            reliableCloudProvidersSection(
-                providers = filteredCloudProviders,
-                activeProviderIds = uiState.activeCloudProviderIds,
-                selectedCategory = selectedCloudCategory,
-                onSelectCategory = { selectedCloudCategory = it },
-                onToggleProvider = onToggleCloudProvider,
-                onOpenInOmissi = onOpenCloudProvider,
-            )
+            // 4. Mon Cloud Personnel OMISSI (Serveur privé Firebase ou Serveur Indépendant)
+            item(key = "memory_personal_cloud_card") {
+                val personalCount = uiState.personalCloudFiles.size
+                val personalUsed = uiState.personalCloudFiles.sumOf { it.sizeBytes }
+                val isSelfHosted = uiState.customServerEnabled && uiState.customServerUrl.isNotBlank()
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF101D33),
+                    border = BorderStroke(1.dp, Color(0x5538BDF8)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = Color(0xFF38BDF8))
+                                Column {
+                                    Text("Mon Cloud Personnel OMISSI", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                    Text(
+                                        text = if (isSelfHosted) {
+                                            val cap = uiState.customServerTotalBytes?.let { formatBytesFr(it) } ?: "Disque propre"
+                                            "$personalCount fichier(s) • ${formatBytesFr(uiState.customServerUsedBytes ?: personalUsed)} / $cap (${uiState.customServerName ?: "Indépendant"})"
+                                        } else {
+                                            "$personalCount fichier(s) • ${formatBytesFr(personalUsed)} / Cible ${formatBytesFr(uiState.personalCloudQuotaBytes)} (Spark : ${formatBytesFr(uiState.personalCloudServerSparkLimitBytes)} réels)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFBAE6FD),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = if (isSelfHosted) {
+                                "Connecté directement à votre serveur indépendant (${uiState.customServerUrl}) sans passer par Firebase ni sites tiers."
+                            } else {
+                                "Votre serveur de fichiers intégré (cible commerciale 1 000 Go ; plan Spark gratuit limité à 1 Go réel, ou branchez votre propre Serveur Indépendant)."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                        Button(
+                            onClick = onOpenPersonalCloud,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF06131F)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("memory_open_personal_cloud_button"),
+                        ) {
+                            Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Ouvrir Mon Cloud Personnel")
+                        }
+                    }
+                }
+            }
+
+            item(key = "external_cloud_toggle") {
+                OutlinedButton(
+                    onClick = { showExternalCloudSites = !showExternalCloudSites },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("toggle_external_cloud_sites_button"),
+                ) {
+                    Text(
+                        text = if (showExternalCloudSites) {
+                            "Masquer les extensions externes optionnelles"
+                        } else {
+                            "Extensions externes optionnelles (${SamplePhoneData.reliableCloudProviders.size} sites tiers)"
+                        },
+                    )
+                }
+            }
+
+            if (showExternalCloudSites) {
+                reliableCloudProvidersSection(
+                    providers = filteredCloudProviders,
+                    activeProviderIds = uiState.activeCloudProviderIds,
+                    selectedCategory = selectedCloudCategory,
+                    onSelectCategory = { selectedCloudCategory = it },
+                    onToggleProvider = onToggleCloudProvider,
+                    onOpenInOmissi = onOpenCloudProvider,
+                )
+            }
 
             item {
                 Text(

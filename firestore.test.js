@@ -398,3 +398,68 @@ test("SharedDrops: signed-in users can create and get by exact code, cannot list
     })
   );
 });
+
+test("PersonalCloud: owner can create metadata + chunks with parent gate, list, read, and delete; unauthenticated & cross-user denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const cloudRef = aliceDb.collection("users").doc(ALICE_UID).collection("personalCloud").doc("pc_1");
+  const validCloudMeta = {
+    userId: ALICE_UID,
+    name: "passeport_omissi.pdf",
+    mimeType: "application/pdf",
+    category: "Documents",
+    sizeBytes: 2048,
+    sizeLabel: "2 Ko",
+    chunkCount: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const validChunk = {
+    userId: ALICE_UID,
+    chunkIndex: 0,
+    data: "JVBERi0xLjQ=",
+    createdAt: now,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("personalCloud").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("personalCloud").doc("pc_1").set(validCloudMeta));
+
+  // Chunk creation fails without existing parent document (Parent Gate)
+  await assertFails(cloudRef.collection("chunks").doc("chunk_0").set(validChunk));
+
+  // Owner creates parent metadata, then chunk succeeds
+  await assertSucceeds(cloudRef.set(validCloudMeta));
+  await assertSucceeds(cloudRef.collection("chunks").doc("chunk_0").set(validChunk));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("personalCloud").get());
+  await assertSucceeds(cloudRef.collection("chunks").get());
+
+  // Bob cannot list, read, add chunks, or delete Alice's personalCloud files
+  const bobViewAlice = bobDb.collection("users").doc(ALICE_UID).collection("personalCloud");
+  await assertFails(bobViewAlice.get());
+  await assertFails(bobViewAlice.doc("pc_1").get());
+  await assertFails(bobViewAlice.doc("pc_1").collection("chunks").get());
+  await assertFails(bobViewAlice.doc("pc_1").delete());
+
+  // Reject invalid sizeBytes (> 5 MiB) or ghost field
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("personalCloud").doc("pc_big").set({
+      ...validCloudMeta,
+      sizeBytes: 9999999,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("personalCloud").doc("pc_ghost").set({
+      ...validCloudMeta,
+      id: "pc_ghost",
+    })
+  );
+
+  // Owner can delete chunk and parent
+  await assertSucceeds(cloudRef.collection("chunks").doc("chunk_0").delete());
+  await assertSucceeds(cloudRef.delete());
+});
+

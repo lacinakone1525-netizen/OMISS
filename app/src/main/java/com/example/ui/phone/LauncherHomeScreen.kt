@@ -88,8 +88,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
@@ -97,21 +100,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 private val HOME_FAVORITE_APPS = listOf(
     PhoneAppId.CAMERA,
     PhoneAppId.RECORDER,
-    PhoneAppId.STORE,
+    PhoneAppId.CLOUD,
     PhoneAppId.FILES,
-    PhoneAppId.NOTES,
+    PhoneAppId.STORE,
     PhoneAppId.WEB_APP,
     PhoneAppId.HARDWARE,
     PhoneAppId.SETTINGS,
 )
 
 private val WORK_SPACE_APPS = listOf(
+    PhoneAppId.CLOUD,
     PhoneAppId.FILES,
     PhoneAppId.CONTACTS,
     PhoneAppId.CALENDAR,
     PhoneAppId.TASKS,
     PhoneAppId.NOTES,
-    PhoneAppId.CALCULATOR,
     PhoneAppId.WEB_APP,
     PhoneAppId.SETTINGS,
 )
@@ -135,6 +138,7 @@ private enum class DrawerCategory(val label: String) {
 private val SYSTEM_APP_IDS = setOf(
     PhoneAppId.SETTINGS,
     PhoneAppId.MEMORY,
+    PhoneAppId.CLOUD,
     PhoneAppId.HARDWARE,
     PhoneAppId.FILES,
     PhoneAppId.STORE,
@@ -275,56 +279,69 @@ fun LauncherHomeScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Search Pill
+                // One UI 7 Device Care (Maintenance Galaxy) Quick Health Pill
+                val usedRamGb = uiState.ramUsedMb / 1024f
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(26.dp),
-                    color = Color.White.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0x660D1526),
+                    border = BorderStroke(1.dp, Color(0xFF0381FE).copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onAppClick(PhoneAppId.MEMORY) }
+                        .testTag("galaxy_device_care_pill"),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (uiState.searchQuery.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.search_placeholder),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.72f),
-                                )
-                            }
-                            BasicTextField(
-                                value = uiState.searchQuery,
-                                onValueChange = onSearchQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                                cursorBrush = SolidColor(Color(0xFFFBBF24)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("launcher_search_input"),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Memory,
+                                contentDescription = null,
+                                tint = Color(0xFF60A5FA),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "RAM ${String.format(java.util.Locale.FRANCE, "%.1f", usedRamGb)}/${uiState.ramTotalGb.toInt()} Go",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
                             )
                         }
-                        if (uiState.searchQuery.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Effacer",
-                                tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { onSearchQueryChange("") },
+                                imageVector = Icons.Rounded.BatteryChargingFull,
+                                contentDescription = null,
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(16.dp),
                             )
+                            Text(
+                                text = "${uiState.batteryLevel}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFA7F3D0),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xFF0381FE),
+                            ) {
+                                Text(
+                                    text = "Maintenance",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -612,7 +629,82 @@ fun LauncherHomeScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // App Drawer Handle (tap or swipe up to open All Apps)
+            // Galaxy Finder Search Pill (bottom one-handed placement like One UI 7)
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp),
+                color = Color.White.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = Color(0xFF7CC4FF),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (uiState.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Finder • ${stringResource(R.string.search_placeholder)}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                                color = Color.White.copy(alpha = 0.76f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                            cursorBrush = SolidColor(Color(0xFF0381FE)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("launcher_search_input"),
+                        )
+                    }
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Effacer",
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { onAppClick(PhoneAppId.CAMERA) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("finder_camera_shortcut"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = "Ouvrir Caméra",
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // App Drawer Handle (tap or swipe up to open Galaxy Écran Applis)
             if (uiState.activeSpace == PhoneSpace.PERSONAL) {
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -636,11 +728,11 @@ fun LauncherHomeScreen(
                         Icon(
                             imageVector = Icons.Rounded.Apps,
                             contentDescription = null,
-                            tint = Color(0xFFFBBF24),
+                            tint = Color(0xFF7CC4FF),
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Toutes les applications ($totalAllAppsCount)",
+                            text = "Écran Applis ($totalAllAppsCount)",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                         )
@@ -795,7 +887,13 @@ private fun AppDrawerOverlay(
         ) {
             // Drag/Close Header
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { _, dragAmount ->
+                            if (dragAmount > 20f) onDismiss()
+                        }
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -803,9 +901,9 @@ private fun AppDrawerOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color(0xFFFBBF24))
+                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color(0xFF0381FE))
                     Text(
-                        text = "Tiroir d'applications",
+                        text = "Écran Applis • Galaxy",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                     )
@@ -882,7 +980,7 @@ private fun AppDrawerOverlay(
                     } else cat.label
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (selected) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.11f),
+                        color = if (selected) Color(0xFF0381FE) else Color.White.copy(alpha = 0.11f),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .clickable { selectedCategory = cat },
@@ -892,7 +990,7 @@ private fun AppDrawerOverlay(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             ),
-                            color = if (selected) Color(0xFF151321) else Color.White.copy(alpha = 0.88f),
+                            color = Color.White,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         )
                     }
@@ -1540,18 +1638,30 @@ fun RecentsOverlay(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(onClick = onOptimizeMemory) {
-                        Text(
-                            text = "Libérer RAM",
-                            color = Color(0xFF34D399),
-                        )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = onOptimizeMemory,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0x3310B981),
+                            contentColor = Color(0xFFA7F3D0),
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text("Libérer RAM")
                     }
-                    TextButton(onClick = onClearAll) {
-                        Text(
-                            text = stringResource(R.string.recents_clear_all),
-                            color = Color(0xFFFBBF24),
-                        )
+                    Button(
+                        onClick = onClearAll,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0381FE),
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(text = stringResource(R.string.recents_clear_all))
                     }
                 }
             }

@@ -5,10 +5,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.cloud.CustomServerConfig
+import com.example.cloud.CustomServerConfigStore
+import com.example.cloud.HttpSelfHostedCloudClient
 import com.example.cloud.OmissiCloudSync
+import com.example.cloud.SelfHostedCloudClient
+import com.example.cloud.SelfHostedCloudFile
+import com.example.cloud.SelfHostedUrlValidator
 import com.example.device.DeviceHardwareBridge
 import com.example.device.OmissiBase64
 import com.example.device.VirtualFileRecord
+import com.example.device.categorizeMimeType
 import com.example.device.formatBytesFr
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateStatus
@@ -141,11 +148,14 @@ class PhoneViewModel(
     private val hardwareBridge: DeviceHardwareBridge? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val localVirtualAppStore: LocalVirtualAppStore? = null,
+    private val customServerStore: CustomServerConfigStore? = null,
+    private val selfHostedClient: SelfHostedCloudClient? = HttpSelfHostedCloudClient(),
 ) : ViewModel() {
 
     private val initialPinConfig = localPinStore?.loadPinConfig()
         ?.takeIf { it.configured && it.pin.length == 4 && it.pin.all(Char::isDigit) }
     private val initialInstalledVirtualApps = localVirtualAppStore?.loadApps().orEmpty()
+    private var currentCustomServerConfig: CustomServerConfig = customServerStore?.loadConfig() ?: CustomServerConfig()
 
     private val _uiState = MutableStateFlow(
         PhoneUiState(
@@ -155,6 +165,9 @@ class PhoneViewModel(
             vaultPin = initialPinConfig?.pin.orEmpty(),
             isPinConfigured = initialPinConfig != null,
             installedVirtualApps = initialInstalledVirtualApps,
+            customServerEnabled = currentCustomServerConfig.enabled && currentCustomServerConfig.serverUrl.isNotBlank(),
+            customServerUrl = currentCustomServerConfig.serverUrl,
+            customServerHasToken = currentCustomServerConfig.authToken.isNotBlank(),
         ),
     )
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
@@ -164,6 +177,8 @@ class PhoneViewModel(
     private val dateFormat = SimpleDateFormat("EEEE d MMM", Locale.FRANCE)
     private var workspaceSeedJob: Job? = null
     private var latestCloudFiles: List<FileEntry> = emptyList()
+    private var firebasePersonalCloudFiles: List<PersonalCloudFile> = emptyList()
+    private var selfHostedCloudFiles: List<PersonalCloudFile> = emptyList()
 
     init {
         startLiveClock()
@@ -174,6 +189,9 @@ class PhoneViewModel(
             startHardwareTelemetryLoop()
         }
         startCloudSync()
+        if (currentCustomServerConfig.enabled && currentCustomServerConfig.serverUrl.isNotBlank()) {
+            refreshSelfHostedCloud(silent = true)
+        }
         checkForAppUpdates(silent = true)
     }
 
@@ -469,6 +487,32 @@ class PhoneViewModel(
             .onEach { docs ->
                 val enabledIds = docs.filter { it.enabled }.map { it.providerId }.toSet()
                 _uiState.update { it.copy(activeCloudProviderIds = enabledIds) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        val cloudDateFormatter = SimpleDateFormat("dd MMM • HH:mm", Locale.FRANCE)
+        repo.observePersonalCloudFiles(uid)
+            .onEach { docs ->
+                val mapped = docs
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .map { doc ->
+                        val dateLabel = doc.createdAt?.toDate()?.let { cloudDateFormatter.format(it) } ?: "À l'instant"
+                        PersonalCloudFile(
+                            id = doc.id,
+                            name = doc.name,
+                            mimeType = doc.mimeType,
+                            category = doc.category,
+                            sizeBytes = doc.sizeBytes,
+                            sizeLabel = doc.sizeLabel,
+                            dateLabel = dateLabel,
+                            chunkCount = doc.chunkCount,
+                        )
+                    }
+                firebasePersonalCloudFiles = mapped
+                _uiState.update { state ->
+                    if (state.customServerEnabled) state else state.copy(personalCloudFiles = mapped)
+                }
             }
             .catch { error -> handleCloudFlowError(error) }
             .launchIn(viewModelScope)
@@ -1318,6 +1362,515 @@ class PhoneViewModel(
                     it.copy(
                         isSharingBusy = false,
                         virtualStatusMessage = err.localizedMessage ?: "Code OMISSI introuvable",
+                    )
+                }
+            }
+        }
+    }
+
+    // Mon Cloud Personnel OMISSI (Firebase privé OU Serveur Indépendant auto-hébergé)
+    private fun isUsingSelfHostedServer(): Boolean =
+        _uiState.value.customServerEnabled &&
+            _uiState.value.customServerUrl.isNotBlank() &&
+            selfHostedClient != null
+
+    fun configureSelfHostedServer(
+        rawUrl: String,
+        tokenInput: String,
+        enable: Boolean = true,
+        clearToken: Boolean = false,
+    ) {
+        val client = selfHostedClient ?: return
+        val urlResult = SelfHostedUrlValidator.normalizeAndValidate(rawUrl)
+        val normalizedUrl = urlResult.getOrElse { err ->
+            _uiState.update {
+                it.copy(virtualStatusMessage = err.localizedMessage ?: "Adresse de serveur invalide.")
+            }
+            return
+        }
+        val resolvedToken = when {
+            clearToken -> ""
+            tokenInput.isNotBlank() -> tokenInput.trim()
+            else -> currentCustomServerConfig.authToken
+        }
+        val nextConfig = CustomServerConfig(
+            enabled = enable,
+            serverUrl = normalizedUrl,
+            authToken = resolvedToken,
+        )
+        currentCustomServerConfig = nextConfig
+        customServerStore?.saveConfig(nextConfig)
+
+        _uiState.update {
+            it.copy(
+                customServerEnabled = enable,
+                customServerUrl = normalizedUrl,
+                customServerHasToken = resolvedToken.isNotBlank(),
+                isPersonalCloudBusy = enable,
+                cloudSyncError = null,
+            )
+        }
+
+        if (!enable) {
+            _uiState.update {
+                it.copy(
+                    isPersonalCloudBusy = false,
+                    personalCloudFiles = firebasePersonalCloudFiles,
+                    virtualStatusMessage = "Serveur enregistré. Mode Firebase actif.",
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            val healthResult = withContext(ioDispatcher) { client.testHealth(normalizedUrl, resolvedToken) }
+            healthResult.onSuccess { health ->
+                val filesResult = withContext(ioDispatcher) { client.listFiles(normalizedUrl, resolvedToken) }
+                val mappedFiles = filesResult.getOrNull()?.map { it.toPersonalCloudFile() } ?: selfHostedCloudFiles
+                selfHostedCloudFiles = mappedFiles
+                _uiState.update {
+                    it.copy(
+                        isPersonalCloudBusy = false,
+                        customServerConnected = true,
+                        customServerName = health.serverName,
+                        customServerUsedBytes = health.usedBytes,
+                        customServerTotalBytes = health.totalBytes,
+                        personalCloudFiles = mappedFiles,
+                        cloudSyncError = filesResult.exceptionOrNull()?.localizedMessage,
+                        virtualStatusMessage = "Connecté à votre serveur indépendant : ${health.serverName} !",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPersonalCloudBusy = false,
+                        customServerConnected = false,
+                        cloudSyncError = err.localizedMessage ?: "Connexion au serveur indépendant impossible.",
+                        virtualStatusMessage = err.localizedMessage ?: "Connexion au serveur indépendant impossible.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleSelfHostedServer(enabled: Boolean) {
+        if (enabled && currentCustomServerConfig.serverUrl.isBlank()) {
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Configurez d'abord l'adresse HTTPS de votre serveur indépendant.")
+            }
+            return
+        }
+        val nextConfig = currentCustomServerConfig.copy(enabled = enabled)
+        currentCustomServerConfig = nextConfig
+        customServerStore?.saveConfig(nextConfig)
+        if (!enabled) {
+            _uiState.update {
+                it.copy(
+                    customServerEnabled = false,
+                    personalCloudFiles = firebasePersonalCloudFiles,
+                    cloudSyncError = null,
+                    virtualStatusMessage = "Basculé sur le serveur privé Firebase.",
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    customServerEnabled = true,
+                    personalCloudFiles = selfHostedCloudFiles,
+                    cloudSyncError = null,
+                )
+            }
+            refreshSelfHostedCloud(silent = false)
+        }
+    }
+
+    fun refreshSelfHostedCloud(silent: Boolean = false) {
+        val client = selfHostedClient ?: return
+        val cfg = currentCustomServerConfig
+        if (!cfg.enabled || cfg.serverUrl.isBlank()) return
+        if (!silent) {
+            _uiState.update { it.copy(isPersonalCloudBusy = true) }
+        }
+        viewModelScope.launch {
+            val healthResult = withContext(ioDispatcher) { client.testHealth(cfg.serverUrl, cfg.authToken) }
+            val filesResult = withContext(ioDispatcher) { client.listFiles(cfg.serverUrl, cfg.authToken) }
+            val mapped = filesResult.getOrNull()?.map { it.toPersonalCloudFile() }
+            if (mapped != null) {
+                selfHostedCloudFiles = mapped
+            }
+            _uiState.update { state ->
+                val health = healthResult.getOrNull()
+                val errMsg = filesResult.exceptionOrNull()?.localizedMessage
+                    ?: healthResult.exceptionOrNull()?.localizedMessage
+                state.copy(
+                    isPersonalCloudBusy = false,
+                    customServerConnected = healthResult.isSuccess || filesResult.isSuccess,
+                    customServerName = health?.serverName ?: state.customServerName,
+                    customServerUsedBytes = health?.usedBytes ?: state.customServerUsedBytes,
+                    customServerTotalBytes = health?.totalBytes ?: state.customServerTotalBytes,
+                    personalCloudFiles = if (state.customServerEnabled && mapped != null) mapped else state.personalCloudFiles,
+                    cloudSyncError = if (state.customServerEnabled) errMsg else state.cloudSyncError,
+                    virtualStatusMessage = if (!silent && errMsg == null) {
+                        "Serveur indépendant synchronisé (${mapped?.size ?: state.personalCloudFiles.size} fichier(s))."
+                    } else state.virtualStatusMessage,
+                )
+            }
+        }
+    }
+
+    private fun SelfHostedCloudFile.toPersonalCloudFile(): PersonalCloudFile = PersonalCloudFile(
+        id = id,
+        name = name,
+        mimeType = mimeType,
+        category = category,
+        sizeBytes = sizeBytes,
+        sizeLabel = formatBytesFr(sizeBytes),
+        dateLabel = dateLabel,
+        chunkCount = 1,
+    )
+
+    fun uploadVirtualFileToPersonalCloud(file: FileEntry) {
+        val useSelfHosted = isUsingSelfHostedServer()
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (!useSelfHosted && (repo == null || uid == null)) {
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Connectez Google ou configurez votre Serveur Indépendant.")
+            }
+            return
+        }
+        val bridge = hardwareBridge
+        val maxBytes = if (useSelfHosted) 50_000_000L else 5_000_000L
+        _uiState.update { it.copy(isPersonalCloudBusy = true) }
+        viewModelScope.launch {
+            if (!useSelfHosted) workspaceSeedJob?.join()
+            val prepared = withContext(ioDispatcher) {
+                val localPath = file.localPath
+                if (localPath != null && bridge != null) {
+                    bridge.prepareBytesForPersonalCloud(localPath, file.mimeType, maxBytes)
+                } else {
+                    val summary = "OMISSI Cloud • ${file.name} (${file.category}, ${file.sizeLabel})".toByteArray(Charsets.UTF_8)
+                    val safeName = if (file.name.contains('.')) "${file.name.substringBeforeLast('.')}.txt" else "${file.name}.txt"
+                    Result.success(Triple(summary, "text/plain", safeName))
+                }
+            }
+            prepared.onSuccess { (bytes, mime, finalName) ->
+                val cat = categorizeMimeType(mime, finalName)
+                if (useSelfHosted) {
+                    val client = selfHostedClient!!
+                    val cfg = currentCustomServerConfig
+                    withContext(ioDispatcher) {
+                        client.uploadFile(cfg.serverUrl, cfg.authToken, finalName, mime, cat, bytes)
+                    }.onSuccess { uploaded ->
+                        val item = uploaded.toPersonalCloudFile()
+                        selfHostedCloudFiles = listOf(item) + selfHostedCloudFiles.filterNot { it.id == item.id }
+                        _uiState.update {
+                            it.copy(
+                                isPersonalCloudBusy = false,
+                                customServerConnected = true,
+                                personalCloudFiles = selfHostedCloudFiles,
+                                cloudSyncError = null,
+                                virtualStatusMessage = "${item.name} enregistré sur votre serveur indépendant (${item.sizeLabel}) !",
+                            )
+                        }
+                        refreshSelfHostedCloud(silent = true)
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                isPersonalCloudBusy = false,
+                                virtualStatusMessage = err.localizedMessage ?: "Échec d'envoi vers votre serveur",
+                            )
+                        }
+                    }
+                } else {
+                    repo!!.uploadPersonalCloudFile(uid!!, finalName, mime, cat, bytes)
+                        .onSuccess { doc ->
+                            _uiState.update {
+                                it.copy(
+                                    isPersonalCloudBusy = false,
+                                    cloudSyncError = null,
+                                    virtualStatusMessage = "${doc.name} enregistré dans Mon Cloud Personnel (${doc.sizeLabel}) !",
+                                )
+                            }
+                        }
+                        .onFailure { err ->
+                            _uiState.update {
+                                it.copy(
+                                    isPersonalCloudBusy = false,
+                                    virtualStatusMessage = err.localizedMessage ?: "Échec de l'envoi vers Mon Cloud Personnel",
+                                )
+                            }
+                        }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPersonalCloudBusy = false,
+                        virtualStatusMessage = err.localizedMessage ?: "Fichier impossible à préparer",
+                    )
+                }
+            }
+        }
+    }
+
+    fun uploadPhysicalUrisToPersonalCloud(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        val useSelfHosted = isUsingSelfHostedServer()
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (!useSelfHosted && (repo == null || uid == null)) {
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Connectez Google ou configurez votre Serveur Indépendant.")
+            }
+            return
+        }
+        val bridge = hardwareBridge ?: return
+        val maxBytes = if (useSelfHosted) 50_000_000L else 5_000_000L
+        _uiState.update { it.copy(isPersonalCloudBusy = true) }
+        viewModelScope.launch {
+            if (!useSelfHosted) workspaceSeedJob?.join()
+            var uploadedCount = 0
+            var totalBytes = 0L
+            var lastError: String? = null
+
+            for (uri in uris) {
+                val prepared = withContext(ioDispatcher) { bridge.prepareUriForPersonalCloud(uri, maxBytes) }
+                prepared.onSuccess { (bytes, mime, finalName) ->
+                    val cat = categorizeMimeType(mime, finalName)
+                    if (useSelfHosted) {
+                        val client = selfHostedClient!!
+                        val cfg = currentCustomServerConfig
+                        withContext(ioDispatcher) {
+                            client.uploadFile(cfg.serverUrl, cfg.authToken, finalName, mime, cat, bytes)
+                        }.onSuccess { uploaded ->
+                            val item = uploaded.toPersonalCloudFile()
+                            selfHostedCloudFiles = listOf(item) + selfHostedCloudFiles.filterNot { it.id == item.id }
+                            uploadedCount++
+                            totalBytes += item.sizeBytes
+                        }.onFailure { err ->
+                            lastError = err.localizedMessage
+                        }
+                    } else {
+                        repo!!.uploadPersonalCloudFile(uid!!, finalName, mime, cat, bytes)
+                            .onSuccess { doc ->
+                                uploadedCount++
+                                totalBytes += doc.sizeBytes
+                            }
+                            .onFailure { err ->
+                                lastError = err.localizedMessage
+                            }
+                    }
+                }.onFailure { err ->
+                    lastError = err.localizedMessage
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isPersonalCloudBusy = false,
+                    customServerConnected = if (useSelfHosted && uploadedCount > 0) true else it.customServerConnected,
+                    personalCloudFiles = if (useSelfHosted) selfHostedCloudFiles else it.personalCloudFiles,
+                    cloudSyncError = if (uploadedCount > 0) null else it.cloudSyncError,
+                    virtualStatusMessage = when {
+                        uploadedCount > 0 && lastError == null ->
+                            "$uploadedCount fichier(s) sauvegardé(s) (${formatBytesFr(totalBytes)})"
+                        uploadedCount > 0 ->
+                            "$uploadedCount fichier(s) sauvegardé(s) (${formatBytesFr(totalBytes)}). Note : $lastError"
+                        else -> lastError ?: "Aucun fichier sauvegardé."
+                    },
+                )
+            }
+            if (useSelfHosted && uploadedCount > 0) {
+                refreshSelfHostedCloud(silent = true)
+            }
+        }
+    }
+
+    fun createAndUploadTextNoteToCloud(title: String, content: String) {
+        val useSelfHosted = isUsingSelfHostedServer()
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (!useSelfHosted && (repo == null || uid == null)) {
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Connectez Google ou configurez votre Serveur Indépendant.")
+            }
+            return
+        }
+        val cleanTitle = title.trim().ifBlank { "document_omissi" }
+        val fileName = if (cleanTitle.endsWith(".txt", ignoreCase = true)) cleanTitle else "$cleanTitle.txt"
+        val body = content.ifBlank { cleanTitle }.toByteArray(Charsets.UTF_8)
+        _uiState.update { it.copy(isPersonalCloudBusy = true) }
+        viewModelScope.launch {
+            if (!useSelfHosted) workspaceSeedJob?.join()
+            if (useSelfHosted) {
+                val client = selfHostedClient!!
+                val cfg = currentCustomServerConfig
+                withContext(ioDispatcher) {
+                    client.uploadFile(cfg.serverUrl, cfg.authToken, fileName, "text/plain", "Documents", body)
+                }.onSuccess { uploaded ->
+                    val item = uploaded.toPersonalCloudFile()
+                    selfHostedCloudFiles = listOf(item) + selfHostedCloudFiles.filterNot { it.id == item.id }
+                    _uiState.update {
+                        it.copy(
+                            isPersonalCloudBusy = false,
+                            customServerConnected = true,
+                            personalCloudFiles = selfHostedCloudFiles,
+                            cloudSyncError = null,
+                            virtualStatusMessage = "${item.name} créé sur votre serveur indépendant (${item.sizeLabel}).",
+                        )
+                    }
+                    refreshSelfHostedCloud(silent = true)
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isPersonalCloudBusy = false,
+                            virtualStatusMessage = err.localizedMessage ?: "Impossible de créer le fichier sur votre serveur",
+                        )
+                    }
+                }
+            } else {
+                repo!!.uploadPersonalCloudFile(
+                    userId = uid!!,
+                    fileName = fileName,
+                    mimeType = "text/plain",
+                    category = "Documents",
+                    bytes = body,
+                ).onSuccess { doc ->
+                    _uiState.update {
+                        it.copy(
+                            isPersonalCloudBusy = false,
+                            cloudSyncError = null,
+                            virtualStatusMessage = "${doc.name} créé sur votre Cloud personnel (${doc.sizeLabel}).",
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isPersonalCloudBusy = false,
+                            virtualStatusMessage = err.localizedMessage ?: "Impossible de créer le fichier Cloud",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadPersonalCloudFileToDevice(cloudFile: PersonalCloudFile) {
+        val useSelfHosted = isUsingSelfHostedServer()
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (!useSelfHosted && (repo == null || uid == null)) {
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Connectez Google ou configurez votre Serveur Indépendant.")
+            }
+            return
+        }
+        val bridge = hardwareBridge
+        _uiState.update { it.copy(isPersonalCloudBusy = true) }
+        viewModelScope.launch {
+            val downloadResult = if (useSelfHosted) {
+                val client = selfHostedClient!!
+                val cfg = currentCustomServerConfig
+                withContext(ioDispatcher) {
+                    client.downloadFile(cfg.serverUrl, cfg.authToken, cloudFile.id)
+                }
+            } else {
+                repo!!.downloadPersonalCloudFile(uid!!, cloudFile.id)
+            }
+            downloadResult.onSuccess { bytes ->
+                val savedResult = withContext(ioDispatcher) {
+                    if (bridge != null) {
+                        bridge.saveVirtualBytes(cloudFile.name, cloudFile.mimeType, bytes)
+                    } else {
+                        Result.success(
+                            VirtualFileRecord(
+                                id = "pc_restored_${System.currentTimeMillis()}",
+                                name = cloudFile.name,
+                                category = cloudFile.category,
+                                sizeBytes = bytes.size.toLong(),
+                                sizeLabel = formatBytesFr(bytes.size.toLong()),
+                                dateLabel = "À l'instant",
+                                localPath = "",
+                                mimeType = cloudFile.mimeType,
+                            ),
+                        )
+                    }
+                }
+                savedResult.onSuccess { savedRec ->
+                    if (bridge != null) {
+                        refreshHardwareAndVirtualStorage()
+                    } else {
+                        val entry = FileEntry(
+                            id = savedRec.id,
+                            name = savedRec.name,
+                            category = savedRec.category,
+                            sizeLabel = savedRec.sizeLabel,
+                            dateLabel = savedRec.dateLabel,
+                            mimeType = savedRec.mimeType,
+                            sizeBytes = savedRec.sizeBytes,
+                        )
+                        _uiState.update { it.copy(files = listOf(entry) + it.files) }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isPersonalCloudBusy = false,
+                            virtualStatusMessage = "${savedRec.name} restauré dans OMISSI (${savedRec.sizeLabel}) !",
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isPersonalCloudBusy = false,
+                            virtualStatusMessage = err.localizedMessage ?: "Échec de restauration locale",
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPersonalCloudBusy = false,
+                        virtualStatusMessage = err.localizedMessage ?: "Téléchargement Cloud impossible",
+                    )
+                }
+            }
+        }
+    }
+
+    fun deletePersonalCloudFile(cloudFileId: String) {
+        val useSelfHosted = isUsingSelfHostedServer()
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (!useSelfHosted && (repo == null || uid == null)) return
+        if (useSelfHosted) {
+            selfHostedCloudFiles = selfHostedCloudFiles.filterNot { it.id == cloudFileId }
+        }
+        _uiState.update { state ->
+            state.copy(
+                personalCloudFiles = state.personalCloudFiles.filterNot { it.id == cloudFileId },
+                isPersonalCloudBusy = true,
+            )
+        }
+        viewModelScope.launch {
+            val res = if (useSelfHosted) {
+                val client = selfHostedClient!!
+                val cfg = currentCustomServerConfig
+                withContext(ioDispatcher) { client.deleteFile(cfg.serverUrl, cfg.authToken, cloudFileId) }
+            } else {
+                repo!!.deletePersonalCloudFile(uid!!, cloudFileId)
+            }
+            res.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isPersonalCloudBusy = false,
+                        virtualStatusMessage = "Fichier supprimé de votre serveur.",
+                    )
+                }
+                if (useSelfHosted) refreshSelfHostedCloud(silent = true)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPersonalCloudBusy = false,
+                        virtualStatusMessage = err.localizedMessage ?: "Suppression Cloud impossible",
                     )
                 }
             }

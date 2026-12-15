@@ -24,6 +24,7 @@ enum class PhoneAppId(
     TASKS("Tâches"),
     SETTINGS("Paramètres"),
     MEMORY("Mémoire"),
+    CLOUD("Mon Cloud"),
     HARDWARE("Matériel & OS"),
     STORE("Play Store"),
     WEB_APP("OMISSI Web"),
@@ -159,6 +160,17 @@ data class FileEntry(
     val sizeBytes: Long = 0L,
     val durationSec: Int = 0,
     val isVirtualDeviceFile: Boolean = false,
+)
+
+data class PersonalCloudFile(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val category: String,
+    val sizeBytes: Long,
+    val sizeLabel: String,
+    val dateLabel: String,
+    val chunkCount: Int,
 )
 
 data class VoiceNote(
@@ -309,6 +321,17 @@ data class PhoneUiState(
     val cloudSyncActive: Boolean = false,
     val cloudSyncError: String? = null,
     val activeCloudProviderIds: Set<String> = emptySet(),
+    val personalCloudFiles: List<PersonalCloudFile> = emptyList(),
+    val isPersonalCloudBusy: Boolean = false,
+    val personalCloudQuotaBytes: Long = 1000L * 1024L * 1024L * 1024L,
+    val personalCloudServerSparkLimitBytes: Long = 1024L * 1024L * 1024L,
+    val customServerEnabled: Boolean = false,
+    val customServerUrl: String = "",
+    val customServerHasToken: Boolean = false,
+    val customServerConnected: Boolean = false,
+    val customServerName: String? = null,
+    val customServerUsedBytes: Long? = null,
+    val customServerTotalBytes: Long? = null,
     // Built-in Web / Cloud Portal & Store Apps
     val webLaunchUrl: String = "https://funny-basbousa-07e6fd.netlify.app/",
     val webLaunchTitle: String = "OMISSI Web",

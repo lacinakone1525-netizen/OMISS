@@ -47,4 +47,13 @@ class OmissiUpdateCheckerTest {
         assertEquals(GitHubReleaseUpdateChecker.DEFAULT_APK_URL, fallback?.apkUrl)
         assertEquals(GitHubReleaseUpdateChecker.DEFAULT_RELEASE_PAGE_URL, fallback?.releaseUrl)
     }
+
+    @Test
+    fun `readInstalledPackageIdentity exposes package name and formatted sha256 fingerprint`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val identity = com.example.update.readInstalledPackageIdentity(context)
+        assertEquals(context.packageName, identity.packageName)
+        val formatted = com.example.update.formatSha256Short(byteArrayOf(1, 2, 3, 4))
+        assertEquals(23, formatted.length)
+    }
 }

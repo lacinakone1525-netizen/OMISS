@@ -22,10 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -51,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -76,7 +76,7 @@ fun InteractiveAppIcon(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 1.15f else 1.0f,
+        targetValue = if (isPressed) 1.12f else 1.0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -114,7 +114,7 @@ fun InteractiveAppIcon(
                         .offset(x = 4.dp, y = (-4).dp)
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFEF4444))
+                        .background(Color(0xFFFF453A))
                         .border(1.5.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -134,7 +134,7 @@ fun InteractiveAppIcon(
                         .offset(x = 4.dp, y = 4.dp)
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(if (showWorkBadge) Color(0xFF0284C7) else Color(0xFF059669))
+                        .background(if (showWorkBadge) Color(0xFF0381FE) else Color(0xFF10B981))
                         .border(1.5.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -171,15 +171,16 @@ fun AppIconArtwork(
     size: Dp = 58.dp,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(size * 0.28f)
+    // One UI signature "Squircle" silhouette
+    val shape = RoundedCornerShape(size * 0.36f)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .border(
-                width = 0.8.dp,
+                width = 0.75.dp,
                 brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.25f)),
+                    listOf(Color.White.copy(alpha = 0.36f), Color.Black.copy(alpha = 0.18f)),
                 ),
                 shape = shape,
             ),
@@ -190,10 +191,10 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF22C55E), Color(0xFF15803D)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF34D399), Color(0xFF059669)))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Call, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
+                    Icon(Icons.Rounded.Call, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.52f))
                 }
             }
 
@@ -201,7 +202,7 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF0381FE)))),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = this.size.width
@@ -209,82 +210,97 @@ fun AppIconArtwork(
                         val bubblePath = Path().apply {
                             addRoundRect(
                                 RoundRect(
-                                    left = w * 0.20f,
+                                    left = w * 0.19f,
                                     top = h * 0.22f,
-                                    right = w * 0.80f,
+                                    right = w * 0.81f,
                                     bottom = h * 0.68f,
-                                    cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+                                    cornerRadius = CornerRadius(w * 0.16f, w * 0.16f),
                                 ),
                             )
-                            moveTo(w * 0.30f, h * 0.66f)
-                            lineTo(w * 0.22f, h * 0.80f)
-                            lineTo(w * 0.44f, h * 0.68f)
+                            moveTo(w * 0.28f, h * 0.66f)
+                            lineTo(w * 0.21f, h * 0.81f)
+                            lineTo(w * 0.43f, h * 0.68f)
                             close()
                         }
                         drawPath(path = bubblePath, color = Color.White)
-                        drawLine(Color(0xFF1D4ED8), Offset(w * 0.32f, h * 0.39f), Offset(w * 0.68f, h * 0.39f), w * 0.06f, StrokeCap.Round)
-                        drawLine(Color(0xFF1D4ED8), Offset(w * 0.32f, h * 0.52f), Offset(w * 0.58f, h * 0.52f), w * 0.06f, StrokeCap.Round)
+                        val dotY = h * 0.45f
+                        drawCircle(Color(0xFF0381FE), w * 0.045f, Offset(w * 0.36f, dotY))
+                        drawCircle(Color(0xFF0381FE), w * 0.045f, Offset(w * 0.50f, dotY))
+                        drawCircle(Color(0xFF0381FE), w * 0.045f, Offset(w * 0.64f, dotY))
                     }
                 }
             }
 
             PhoneAppId.GALLERY -> {
+                // Signature Samsung Gallery 6-petal flower
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.White),
+                        .background(Brush.linearGradient(listOf(Color(0xFFFF5F7E), Color(0xFFE11D48)))),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = this.size.width
                         val cx = w / 2f
                         val cy = this.size.height / 2f
-                        val r = w * 0.21f
-                        drawArc(Color(0xFFEA4335), 180f, 180f, true, Offset(cx - r, cy - r * 1.55f), Size(r * 1.9f, r * 1.9f))
-                        drawArc(Color(0xFFFBBC04), 270f, 180f, true, Offset(cx - r * 0.35f, cy - r), Size(r * 1.9f, r * 1.9f))
-                        drawArc(Color(0xFF34A853), 0f, 180f, true, Offset(cx - r * 0.9f, cy - r * 0.35f), Size(r * 1.9f, r * 1.9f))
-                        drawArc(Color(0xFF4285F4), 90f, 180f, true, Offset(cx - r * 1.55f, cy - r * 0.9f), Size(r * 1.9f, r * 1.9f))
-                        drawCircle(Color.White, w * 0.07f, Offset(cx, cy))
+                        val petalOffset = w * 0.16f
+                        val petalW = w * 0.19f
+                        val petalH = w * 0.32f
+                        for (i in 0 until 6) {
+                            rotate(degrees = i * 60f, pivot = Offset(cx, cy)) {
+                                drawRoundRect(
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    topLeft = Offset(cx - petalW / 2f, cy - petalOffset - petalH / 2f),
+                                    size = Size(petalW, petalH),
+                                    cornerRadius = CornerRadius(petalW / 2f, petalW / 2f),
+                                )
+                            }
+                        }
+                        drawCircle(Color(0xFFE11D48), w * 0.08f, Offset(cx, cy))
                     }
                 }
             }
 
             PhoneAppId.VAULT -> {
+                // Samsung Knox / Secure Folder style shield
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF1E1B4B)))),
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         drawCircle(
-                            brush = Brush.sweepGradient(listOf(Color(0xFFF59E0B), Color(0xFFFDE68A), Color(0xFFD97706), Color(0xFFF59E0B))),
+                            brush = Brush.sweepGradient(listOf(Color(0xFF60A5FA), Color(0xFF93C5FD), Color(0xFF2563EB), Color(0xFF60A5FA))),
                             radius = this.size.minDimension * 0.38f,
                             center = Offset(this.size.width / 2f, this.size.height / 2f),
-                            style = Stroke(width = this.size.minDimension * 0.06f),
+                            style = Stroke(width = this.size.minDimension * 0.055f),
                         )
                     }
-                    Icon(Icons.Rounded.Lock, contentDescription = appId.title, tint = Color(0xFFFBBF24), modifier = Modifier.size(size * 0.42f))
+                    Icon(Icons.Rounded.Shield, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.44f))
                 }
             }
 
             PhoneAppId.CAMERA -> {
+                // Signature Samsung Galaxy crimson camera icon
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF3F3F46), Color(0xFF18181B)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFF991B1B)))),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = this.size.width / 2f
                         val cy = this.size.height / 2f
                         val r = this.size.minDimension
-                        drawCircle(Color(0xFF52525B), r * 0.36f, Offset(cx, cy))
-                        drawCircle(
-                            brush = Brush.radialGradient(listOf(Color(0xFF38BDF8), Color(0xFF1E3A8A), Color(0xFF09090B))),
-                            radius = r * 0.25f,
-                            center = Offset(cx, cy),
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(cx - r * 0.30f, cy - r * 0.22f),
+                            size = Size(r * 0.60f, r * 0.44f),
+                            cornerRadius = CornerRadius(r * 0.11f, r * 0.11f),
                         )
-                        drawCircle(Color.White.copy(alpha = 0.7f), r * 0.055f, Offset(cx - r * 0.08f, cy - r * 0.08f))
-                        drawCircle(Color(0xFFF59E0B), r * 0.045f, Offset(cx + r * 0.26f, cy - r * 0.26f))
+                        drawCircle(Color(0xFF991B1B), r * 0.135f, Offset(cx, cy))
+                        drawCircle(Color(0xFF1E293B), r * 0.095f, Offset(cx, cy))
+                        drawCircle(Color.White.copy(alpha = 0.75f), r * 0.035f, Offset(cx - r * 0.035f, cy - r * 0.035f))
+                        drawCircle(Color(0xFFF59E0B), r * 0.032f, Offset(cx + r * 0.18f, cy - r * 0.12f))
                     }
                 }
             }
@@ -293,10 +309,10 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFFFB7185), Color(0xFFE11D48)))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
+                    Icon(Icons.Rounded.Mic, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
                 }
             }
 
@@ -304,10 +320,10 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFFEC4899), Color(0xFF9D174D)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFFA855F7), Color(0xFF6D28D9)))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.58f))
+                    Icon(Icons.Rounded.MusicNote, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
                 }
             }
 
@@ -315,7 +331,7 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF0369A1)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF60A5FA), Color(0xFF0284C7)))),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = this.size.width
@@ -332,7 +348,7 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFFFB923C), Color(0xFFEA580C)))),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = this.size.width
@@ -340,7 +356,7 @@ fun AppIconArtwork(
                         drawRoundRect(Color.White, Offset(w * 0.22f, h * 0.18f), Size(w * 0.56f, h * 0.64f), CornerRadius(w * 0.08f, w * 0.08f))
                         for (row in 0..2) {
                             val y = h * (0.34f + row * 0.14f)
-                            drawLine(Color(0xFFD97706), Offset(w * 0.31f, y), Offset(w * (if (row == 2) 0.56f else 0.69f), y), w * 0.055f, StrokeCap.Round)
+                            drawLine(Color(0xFFEA580C), Offset(w * 0.31f, y), Offset(w * (if (row == 2) 0.56f else 0.69f), y), w * 0.055f, StrokeCap.Round)
                         }
                     }
                 }
@@ -350,17 +366,17 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF4338CA), Color(0xFF1E1B4B)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8)))),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = this.size.width / 2f
                         val cy = this.size.height / 2f
                         val r = this.size.minDimension * 0.34f
                         drawCircle(Color.White, r, Offset(cx, cy))
-                        drawLine(Color(0xFF1E1B4B), Offset(cx, cy), Offset(cx - r * 0.35f, cy - r * 0.35f), r * 0.18f, StrokeCap.Round)
-                        drawLine(Color(0xFF1E1B4B), Offset(cx, cy), Offset(cx + r * 0.55f, cy - r * 0.25f), r * 0.13f, StrokeCap.Round)
-                        drawLine(Color(0xFFF59E0B), Offset(cx, cy), Offset(cx, cy + r * 0.58f), r * 0.08f, StrokeCap.Round)
-                        drawCircle(Color(0xFFF59E0B), r * 0.12f, Offset(cx, cy))
+                        drawLine(Color(0xFF1E3A8A), Offset(cx, cy), Offset(cx - r * 0.35f, cy - r * 0.35f), r * 0.18f, StrokeCap.Round)
+                        drawLine(Color(0xFF1E3A8A), Offset(cx, cy), Offset(cx + r * 0.55f, cy - r * 0.25f), r * 0.13f, StrokeCap.Round)
+                        drawLine(Color(0xFFEF4444), Offset(cx, cy), Offset(cx, cy + r * 0.58f), r * 0.08f, StrokeCap.Round)
+                        drawCircle(Color(0xFFEF4444), r * 0.12f, Offset(cx, cy))
                     }
                 }
             }
@@ -369,18 +385,18 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF1F2937)),
+                        .background(Brush.linearGradient(listOf(Color(0xFF34D399), Color(0xFF0D9488)))),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = this.size.width
                         val pad = w * 0.18f
                         val gap = w * 0.08f
                         val btnSize = (w - pad * 2 - gap) / 2f
-                        drawRoundRect(Color(0xFF374151), Offset(pad, pad), Size(btnSize, btnSize), CornerRadius(w * 0.07f, w * 0.07f))
-                        drawRoundRect(Color(0xFF374151), Offset(pad + btnSize + gap, pad), Size(btnSize, btnSize), CornerRadius(w * 0.07f, w * 0.07f))
-                        drawRoundRect(Color(0xFF374151), Offset(pad, pad + btnSize + gap), Size(btnSize, btnSize), CornerRadius(w * 0.07f, w * 0.07f))
-                        drawRoundRect(Color(0xFFF97316), Offset(pad + btnSize + gap, pad + btnSize + gap), Size(btnSize, btnSize), CornerRadius(w * 0.07f, w * 0.07f))
-                        val stroke = w * 0.045f
+                        drawRoundRect(Color.White.copy(alpha = 0.24f), Offset(pad, pad), Size(btnSize, btnSize), CornerRadius(w * 0.08f, w * 0.08f))
+                        drawRoundRect(Color.White.copy(alpha = 0.24f), Offset(pad + btnSize + gap, pad), Size(btnSize, btnSize), CornerRadius(w * 0.08f, w * 0.08f))
+                        drawRoundRect(Color.White.copy(alpha = 0.24f), Offset(pad, pad + btnSize + gap), Size(btnSize, btnSize), CornerRadius(w * 0.08f, w * 0.08f))
+                        drawRoundRect(Color.White, Offset(pad + btnSize + gap, pad + btnSize + gap), Size(btnSize, btnSize), CornerRadius(w * 0.08f, w * 0.08f))
+                        val stroke = w * 0.048f
                         val c1x = pad + btnSize / 2f
                         val c1y = pad + btnSize / 2f
                         drawLine(Color.White, Offset(c1x - btnSize * 0.25f, c1y), Offset(c1x + btnSize * 0.25f, c1y), stroke, StrokeCap.Round)
@@ -390,17 +406,18 @@ fun AppIconArtwork(
                         val c3y = pad + btnSize + gap + btnSize / 2f
                         drawLine(Color.White, Offset(c1x - btnSize * 0.2f, c3y - btnSize * 0.2f), Offset(c1x + btnSize * 0.2f, c3y + btnSize * 0.2f), stroke, StrokeCap.Round)
                         drawLine(Color.White, Offset(c1x + btnSize * 0.2f, c3y - btnSize * 0.2f), Offset(c1x - btnSize * 0.2f, c3y + btnSize * 0.2f), stroke, StrokeCap.Round)
-                        drawLine(Color.White, Offset(c2x - btnSize * 0.23f, c3y - btnSize * 0.12f), Offset(c2x + btnSize * 0.23f, c3y - btnSize * 0.12f), stroke, StrokeCap.Round)
-                        drawLine(Color.White, Offset(c2x - btnSize * 0.23f, c3y + btnSize * 0.12f), Offset(c2x + btnSize * 0.23f, c3y + btnSize * 0.12f), stroke, StrokeCap.Round)
+                        drawLine(Color(0xFF0D9488), Offset(c2x - btnSize * 0.23f, c3y - btnSize * 0.12f), Offset(c2x + btnSize * 0.23f, c3y - btnSize * 0.12f), stroke, StrokeCap.Round)
+                        drawLine(Color(0xFF0D9488), Offset(c2x - btnSize * 0.23f, c3y + btnSize * 0.12f), Offset(c2x + btnSize * 0.23f, c3y + btnSize * 0.12f), stroke, StrokeCap.Round)
                     }
                 }
             }
 
             PhoneAppId.FILES -> {
+                // Iconic Samsung My Files amber folder
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF14B8A6), Color(0xFF0F766E)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.Folder, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
@@ -411,7 +428,7 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFFF97316), Color(0xFFC2410C)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFFF97316), Color(0xFFEA580C)))),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.Person, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
@@ -429,7 +446,7 @@ fun AppIconArtwork(
                             modifier = Modifier
                                 .weight(0.35f)
                                 .fillMaxSize()
-                                .background(Color(0xFF2563EB)),
+                                .background(Color(0xFF0381FE)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text("DÉC", color = Color.White, fontSize = (size.value * 0.17f).sp, fontWeight = FontWeight.Bold)
@@ -440,7 +457,7 @@ fun AppIconArtwork(
                                 .fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("13", color = Color(0xFF1E1B2E), fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.Bold)
+                            Text("15", color = Color(0xFF0F172A), fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -450,7 +467,7 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF6366F1), Color(0xFF3730A3)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF6366F1), Color(0xFF4338CA)))),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
@@ -475,7 +492,18 @@ fun AppIconArtwork(
                         .background(Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF047857)))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Memory, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
+                    Icon(Icons.Rounded.Shield, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
+                }
+            }
+
+            PhoneAppId.CLOUD -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF0381FE)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Cloud, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
                 }
             }
 
@@ -483,10 +511,10 @@ fun AppIconArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF4338CA)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF1D4ED8)))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.DeveloperBoard, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.56f))
+                    Icon(Icons.Rounded.DeveloperBoard, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
                 }
             }
 
