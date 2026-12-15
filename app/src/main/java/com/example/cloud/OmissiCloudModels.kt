@@ -95,6 +95,20 @@ data class OmissiCloudProviderDoc(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class OmissiSharedDropDoc(
+    val shareCode: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val category: String = "",
+    val sizeBytes: Long = 0L,
+    val payloadBase64: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
 interface OmissiCloudSync {
     fun observeProfile(userId: String): Flow<OmissiProfileDoc?>
     fun observeNotes(userId: String): Flow<List<OmissiNoteDoc>>
@@ -122,4 +136,16 @@ interface OmissiCloudSync {
     suspend fun addFile(userId: String, file: FileEntry): Result<Unit>
     suspend fun deleteFile(userId: String, fileId: String): Result<Unit>
     suspend fun setCloudProviderEnabled(userId: String, providerId: String, enabled: Boolean): Result<Unit>
+
+    suspend fun publishSharedDrop(
+        userId: String,
+        senderName: String,
+        fileName: String,
+        mimeType: String,
+        category: String,
+        sizeBytes: Long,
+        payloadBase64: String,
+    ): Result<String>
+
+    suspend fun fetchSharedDrop(shareCode: String): Result<OmissiSharedDropDoc>
 }

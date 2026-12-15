@@ -334,3 +334,67 @@ test("Cross-user isolation: Bob cannot read, list, or mutate Alice's workspace o
   await assertFails(aliceFromBob.collection("cloudProviders").get());
   await assertFails(aliceFromBob.collection("cloudProviders").doc("mega").update({ enabled: false, updatedAt: new Date(Date.now() - 1000) }));
 });
+
+test("SharedDrops: signed-in users can create and get by exact code, cannot list, update, spoof sender, or exceed size limits", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const validDrop = {
+    shareCode: "OM4K92",
+    senderUid: ALICE_UID,
+    senderName: "KONE LACINA",
+    fileName: "rapport.pdf",
+    mimeType: "application/pdf",
+    category: "Documents",
+    sizeBytes: 1024,
+    payloadBase64: "JVBERi0xLjQ=",
+    createdAt: now,
+  };
+
+  // Unauthenticated access denied
+  await assertFails(unauthDb.collection("sharedDrops").doc("OM4K92").set(validDrop));
+  await assertFails(unauthDb.collection("sharedDrops").doc("OM4K92").get());
+
+  // Alice creates a valid drop
+  await assertSucceeds(aliceDb.collection("sharedDrops").doc("OM4K92").set(validDrop));
+
+  // Bob can fetch by exact share code, but CANNOT list/scrape /sharedDrops
+  await assertSucceeds(bobDb.collection("sharedDrops").doc("OM4K92").get());
+  await assertFails(bobDb.collection("sharedDrops").get());
+
+  // Drops are immutable and only sender can delete
+  await assertFails(bobDb.collection("sharedDrops").doc("OM4K92").update({ fileName: "hack.pdf" }));
+  await assertFails(bobDb.collection("sharedDrops").doc("OM4K92").delete());
+  await assertSucceeds(aliceDb.collection("sharedDrops").doc("OM4K92").delete());
+
+  // Reject spoofed senderUid, invalid code format, oversized sizeBytes, and ghost fields
+  await assertFails(
+    bobDb.collection("sharedDrops").doc("OM9999").set({
+      ...validDrop,
+      shareCode: "OM9999",
+      senderUid: ALICE_UID,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("sharedDrops").doc("bad").set({
+      ...validDrop,
+      shareCode: "bad",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("sharedDrops").doc("OM8888").set({
+      ...validDrop,
+      shareCode: "OM8888",
+      sizeBytes: 999999,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("sharedDrops").doc("OM7777").set({
+      ...validDrop,
+      shareCode: "OM7777",
+      isPublic: true,
+    })
+  );
+});

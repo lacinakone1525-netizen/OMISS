@@ -118,6 +118,8 @@ fun LauncherHomeScreen(
     onPrivateSpaceClear: () -> Unit,
     onLockPrivateSpace: () -> Unit,
     onPrivateSpaceBiometricUnlock: () -> Unit = {},
+    onVirtualAppClick: (VirtualInstalledApp) -> Unit = {},
+    onOpenStore: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val unreadMessages = uiState.messageThreads.sumOf { it.unreadCount }
@@ -378,6 +380,22 @@ fun LauncherHomeScreen(
                                     showPrivateBadge = false,
                                     onAppClick = onAppClick,
                                 )
+
+                                val filteredVirtualApps = if (uiState.searchQuery.isBlank()) {
+                                    uiState.installedVirtualApps
+                                } else {
+                                    uiState.installedVirtualApps.filter {
+                                        it.name.contains(uiState.searchQuery.trim(), ignoreCase = true) ||
+                                            it.category.contains(uiState.searchQuery.trim(), ignoreCase = true)
+                                    }
+                                }
+                                if (filteredVirtualApps.isNotEmpty() || uiState.searchQuery.isBlank()) {
+                                    InstalledVirtualAppsSection(
+                                        apps = filteredVirtualApps,
+                                        onVirtualAppClick = onVirtualAppClick,
+                                        onOpenStore = onOpenStore,
+                                    )
+                                }
                             }
 
                             PhoneSpace.WORK -> {
@@ -708,6 +726,107 @@ private fun LauncherAppGrid(
                 }
                 repeat(4 - rowApps.size) {
                     Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledVirtualAppsSection(
+    apps: List<VirtualInstalledApp>,
+    onVirtualAppClick: (VirtualInstalledApp) -> Unit,
+    onOpenStore: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0x5512101D),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (apps.isEmpty()) "Apps Virtuelles OMISSI" else "Apps installées (${apps.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+                Text(
+                    text = "+ Play Store →",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color(0xFF34D399),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenStore)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("launcher_open_store_link"),
+                )
+            }
+
+            if (apps.isEmpty()) {
+                Text(
+                    text = "Installez WhatsApp Web, TikTok, YouTube, Gmail ou n'importe quel portail dans votre espace virtuel indépendant.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.74f),
+                    modifier = Modifier.clickable(onClick = onOpenStore),
+                )
+            } else {
+                val rows = apps.chunked(4)
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    rows.forEach { rowApps ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowApps.forEach { app ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onVirtualAppClick(app) }
+                                        .testTag("virtual_app_icon_${app.id}"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(Color(app.accentColorArgb))
+                                            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = app.iconLetter,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = Color.White,
+                                        )
+                                    }
+                                    Text(
+                                        text = app.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                            repeat(4 - rowApps.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }

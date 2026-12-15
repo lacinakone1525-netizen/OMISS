@@ -478,6 +478,57 @@ fun AppIconArtwork(
                 }
             }
 
+            PhoneAppId.STORE -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF1F5F9)))),
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = this.size.width
+                        val h = this.size.height
+                        val left = w * 0.27f
+                        val right = w * 0.80f
+                        val top = h * 0.21f
+                        val bottom = h * 0.79f
+                        val midY = h * 0.50f
+                        val midX = w * 0.62f
+
+                        val topTri = Path().apply {
+                            moveTo(left, top)
+                            lineTo(midX, midY)
+                            lineTo(left, midY)
+                            close()
+                        }
+                        drawPath(topTri, color = Color(0xFF22C55E))
+
+                        val bottomTri = Path().apply {
+                            moveTo(left, midY)
+                            lineTo(midX, midY)
+                            lineTo(left, bottom)
+                            close()
+                        }
+                        drawPath(bottomTri, color = Color(0xFF3B82F6))
+
+                        val tipTri = Path().apply {
+                            moveTo(midX, midY)
+                            lineTo(right, midY)
+                            lineTo(left, bottom)
+                            close()
+                        }
+                        drawPath(tipTri, color = Color(0xFFEF4444))
+
+                        val upperTip = Path().apply {
+                            moveTo(left, top)
+                            lineTo(right, midY)
+                            lineTo(midX, midY)
+                            close()
+                        }
+                        drawPath(upperTip, color = Color(0xFFF59E0B))
+                    }
+                }
+            }
+
             PhoneAppId.WEB_APP -> {
                 AsyncDrawableImage(
                     resId = R.drawable.img_brand_emblem_1796906338216,

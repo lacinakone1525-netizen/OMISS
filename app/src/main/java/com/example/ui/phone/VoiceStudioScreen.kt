@@ -1,8 +1,11 @@
 package com.example.ui.phone
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -86,7 +89,6 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.device.OmissiAudioController
 import com.example.device.openAppPermissionSettings
-import com.example.device.shareVirtualFileExternally
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
@@ -100,6 +102,7 @@ fun VoiceStudioScreen(
     onDeleteVoiceNote: (String) -> Unit,
     onExportVoiceNote: (String, android.net.Uri) -> Unit,
     onSaveDictationAsNote: (String, String) -> Unit,
+    onShareVoiceNoteInOmissi: (VoiceNote) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -143,12 +146,53 @@ fun VoiceStudioScreen(
     var playbackError by remember { mutableStateOf<String?>(null) }
 
     // Speech-to-text dictation state
-    val speechAvailable = remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
+    val hasRecognitionService = remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
+    val hasOnDeviceSpeech = remember(context) {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    }
+    val hasSystemSpeechActivity = remember(context) {
+        val probe = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        context.packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY) != null
+    }
+    val speechAvailable = hasRecognitionService || hasOnDeviceSpeech || hasSystemSpeechActivity
     var isListeningSpeech by remember { mutableStateOf(false) }
     var dictationText by remember { mutableStateOf("") }
     var speechPartial by remember { mutableStateOf("") }
     var speechError by remember { mutableStateOf<String?>(null) }
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+
+    val systemSpeechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val recognized = matches?.firstOrNull().orEmpty().trim()
+            if (recognized.isNotEmpty()) {
+                dictationText = if (dictationText.isBlank()) recognized else "$dictationText\n$recognized"
+                speechError = null
+            } else {
+                speechError = "Aucune parole détectée. Rapprochez-vous du micro."
+            }
+        }
+    }
+
+    fun launchSystemVoicePopup() {
+        speechError = null
+        audioController.releaseAll()
+        if (isRecording) isRecording = false
+        playingNoteId = null
+        val popupIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Parlez maintenant pour dicter dans OMISSI…")
+        }
+        try {
+            systemSpeechLauncher.launch(popupIntent)
+        } catch (_: ActivityNotFoundException) {
+            speechError = "Installez ou activez Google / Reconnaissance vocale dans les paramètres Android."
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!hasMicPermission) {
@@ -499,9 +543,7 @@ fun VoiceStudioScreen(
                                 }
 
                                 IconButton(
-                                    onClick = {
-                                        shareVirtualFileExternally(context, note.localPath, note.title, "audio/mp4")
-                                    },
+                                    onClick = { onShareVoiceNoteInOmissi(note) },
                                     modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
                                     Icon(Icons.Rounded.Share, contentDescription = "Partager ${note.title}")
@@ -535,7 +577,7 @@ fun VoiceStudioScreen(
                 }
             }
         } else {
-            // Dictation tab (Android SpeechRecognizer)
+            // Dictation tab (Real SpeechRecognizer + API 31+ On-Device + System RecognizerIntent)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -550,31 +592,53 @@ fun VoiceStudioScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("Dictée vocale en direct", style = MaterialTheme.typography.titleMedium)
+                        Text("Dictée vocale réelle", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (speechAvailable) {
-                                "Parlez en français : votre voix est transformée en texte puis enregistrable directement dans vos Notes."
+                                "Parlez clairement : utilisez la dictée en direct ou la fenêtre vocale du téléphone pour transcrire puis enregistrer dans Notes."
                             } else {
-                                "Le service de reconnaissance vocale Google n'est pas installé sur cet appareil ; utilisez l'onglet Enregistreur pour vos mémos audio."
+                                "Aucun moteur de dictée détecté sur cet appareil. Vérifiez Google / Reconnaissance vocale ou utilisez l'Enregistreur."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (speechError != null) {
-                            Text(speechError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            Text(
+                                text = speechError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                enabled = speechAvailable,
+                                enabled = hasRecognitionService || hasOnDeviceSpeech,
                                 onClick = {
                                     speechError = null
                                     if (isListeningSpeech) {
                                         runCatching { speechRecognizer?.stopListening() }
                                         isListeningSpeech = false
                                     } else {
-                                        val rec = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
-                                            speechRecognizer = it
+                                        // Release any active audio capture/playback before claiming the microphone
+                                        audioController.releaseAll()
+                                        if (isRecording) isRecording = false
+                                        playingNoteId = null
+                                        runCatching { speechRecognizer?.destroy() }
+                                        speechRecognizer = null
+
+                                        val rec = runCatching {
+                                            when {
+                                                hasRecognitionService -> SpeechRecognizer.createSpeechRecognizer(context)
+                                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasOnDeviceSpeech ->
+                                                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                                                else -> null
+                                            }
+                                        }.getOrNull()
+
+                                        if (rec == null) {
+                                            launchSystemVoicePopup()
+                                            return@Button
                                         }
+                                        speechRecognizer = rec
                                         rec.setRecognitionListener(
                                             object : RecognitionListener {
                                                 override fun onReadyForSpeech(params: Bundle?) {
@@ -588,14 +652,19 @@ fun VoiceStudioScreen(
                                                 }
                                                 override fun onError(error: Int) {
                                                     isListeningSpeech = false
-                                                    speechError = "Reconnaissance interrompue (code $error). Réessayez."
+                                                    speechPartial = ""
+                                                    runCatching { speechRecognizer?.destroy() }
+                                                    speechRecognizer = null
+                                                    speechError = mapSpeechErrorFr(error)
                                                 }
                                                 override fun onResults(results: Bundle?) {
                                                     isListeningSpeech = false
                                                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                                    val text = matches?.firstOrNull().orEmpty()
+                                                    val text = matches?.firstOrNull().orEmpty().trim()
                                                     if (text.isNotBlank()) {
                                                         dictationText = if (dictationText.isBlank()) text else "$dictationText\n$text"
+                                                    } else {
+                                                        speechError = "Aucun mot reconnu. Réessayez."
                                                     }
                                                     speechPartial = ""
                                                 }
@@ -608,22 +677,46 @@ fun VoiceStudioScreen(
                                         )
                                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                                            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                                             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                                            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                                         }
                                         runCatching {
                                             rec.startListening(intent)
                                             isListeningSpeech = true
-                                        }.onFailure { err ->
-                                            speechError = err.localizedMessage ?: "Dictée indisponible"
+                                        }.onFailure {
+                                            runCatching { rec.destroy() }
+                                            speechRecognizer = null
+                                            launchSystemVoicePopup()
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dictation_live_button"),
                             ) {
                                 Icon(if (isListeningSpeech) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = null)
-                                Spacer(Modifier.size(8.dp))
-                                Text(if (isListeningSpeech) "Arrêter l'écoute" else "Parler maintenant")
+                                Spacer(Modifier.size(6.dp))
+                                Text(
+                                    text = if (isListeningSpeech) "Arrêter" else "Dictée directe",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            FilledTonalButton(
+                                enabled = hasSystemSpeechActivity,
+                                onClick = { launchSystemVoicePopup() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dictation_system_popup_button"),
+                            ) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Voix Google", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -661,4 +754,17 @@ fun VoiceStudioScreen(
             }
         }
     }
+}
+
+private fun mapSpeechErrorFr(error: Int): String = when (error) {
+    SpeechRecognizer.ERROR_AUDIO -> "Erreur audio du microphone. Fermez l'enregistreur et réessayez."
+    SpeechRecognizer.ERROR_CLIENT -> "Service vocal interrompu. Utilisez le bouton « Voix Google »."
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Autorisation microphone requise."
+    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+        "Connexion internet requise pour ce moteur, ou essayez « Voix Google »."
+    SpeechRecognizer.ERROR_NO_MATCH -> "Aucune parole reconnue. Parlez plus près du micro."
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Service vocal occupé. Patientez 2 secondes puis réessayez."
+    SpeechRecognizer.ERROR_SERVER -> "Serveur vocal indisponible. Essayez « Voix Google »."
+    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Silence détecté. Appuyez sur Dictée directe et parlez."
+    else -> "Reconnaissance interrompue (code $error). Essayez « Voix Google »."
 }

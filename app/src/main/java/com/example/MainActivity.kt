@@ -29,6 +29,7 @@ import com.example.device.AndroidDeviceHardwareBridge
 import com.example.ui.phone.PhoneRootScreen
 import com.example.ui.phone.PhoneViewModel
 import com.example.ui.phone.SharedPreferencesPinStore
+import com.example.ui.phone.SharedPreferencesVirtualAppStore
 import com.example.ui.theme.BasbousaWebTheme
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -83,6 +84,7 @@ private fun OmissiAppContent() {
                     PhoneViewModel(
                         localPinStore = SharedPreferencesPinStore(app, scopeKey = "local"),
                         hardwareBridge = AndroidDeviceHardwareBridge(app),
+                        localVirtualAppStore = SharedPreferencesVirtualAppStore(app, scopeKey = "local"),
                     )
                 }
             },
@@ -135,6 +137,7 @@ private fun OmissiAppContent() {
                             currentUserDisplayName = user.displayName,
                             localPinStore = SharedPreferencesPinStore(app, scopeKey = "user_${user.uid}"),
                             hardwareBridge = AndroidDeviceHardwareBridge(app),
+                            localVirtualAppStore = SharedPreferencesVirtualAppStore(app, scopeKey = "user_${user.uid}"),
                         )
                     }
                 },

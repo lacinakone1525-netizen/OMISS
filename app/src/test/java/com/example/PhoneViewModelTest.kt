@@ -416,11 +416,117 @@ class PhoneViewModelTest {
         assertEquals("Documents", com.example.device.categorizeMimeType("application/pdf", "facture.pdf"))
         assertEquals("Installations", com.example.device.categorizeMimeType(null, "omissi.apk"))
     }
+
+    @Test
+    fun `omissi store installs catalog and custom virtual apps, persists across reload, launches, and uninstalls`() {
+        val appStore = FakeVirtualAppStore()
+        val vm = PhoneViewModel(updateChecker = null, localVirtualAppStore = appStore)
+
+        val whatsapp = com.example.ui.phone.SamplePhoneData.storeCatalog.first { it.id == "wa_web" }
+        vm.installVirtualApp(whatsapp)
+        assertTrue(vm.uiState.value.installedVirtualApps.any { it.id == "wa_web" && it.url == "https://web.whatsapp.com" })
+
+        val okCustom = vm.installCustomVirtualApp("Mon Portail", "exemple.org", "Productivité")
+        assertTrue(okCustom)
+        val customApp = vm.uiState.value.installedVirtualApps.first { it.name == "Mon Portail" }
+        assertEquals("https://exemple.org", customApp.url)
+        assertFalse(vm.installCustomVirtualApp("", "pas_une_url"))
+
+        // Persisted across reload
+        val reloaded = PhoneViewModel(updateChecker = null, localVirtualAppStore = appStore)
+        assertEquals(2, reloaded.uiState.value.installedVirtualApps.size)
+
+        // Launch inside isolated OMISSI Web portal
+        reloaded.openVirtualApp(customApp)
+        assertEquals(PhoneAppId.WEB_APP, reloaded.uiState.value.activeApp)
+        assertTrue(reloaded.uiState.value.webPortalMode)
+        assertEquals("https://exemple.org", reloaded.uiState.value.webLaunchUrl)
+        assertEquals("Mon Portail", reloaded.uiState.value.webLaunchTitle)
+
+        // Uninstall removes and persists
+        reloaded.uninstallVirtualApp("wa_web")
+        assertFalse(reloaded.uiState.value.installedVirtualApps.any { it.id == "wa_web" })
+        assertEquals(1, appStore.loadApps().size)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `virtual sharing attaches files to omissi messages, saves to vault, and round-trips cloud drops`() {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val fakeRepo = FakeCloudSync()
+            val fakeBridge = FakeHardwareBridge()
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = fakeRepo,
+                            currentUserId = "uid_share_1",
+                            currentUserEmail = "lacina@omissi.app",
+                            currentUserDisplayName = "KONE LACINA",
+                            updateChecker = null,
+                            hardwareBridge = fakeBridge,
+                            ioDispatcher = dispatcher,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+
+            // Capture a file so it exists in fakeBridge
+            val docBytes = "Contenu confidentiel OMISSI 2026".toByteArray(Charsets.UTF_8)
+            val savedRec = fakeBridge.saveVirtualBytes("contrat.txt", "text/plain", docBytes).getOrThrow()
+            vm.refreshHardwareAndVirtualStorage()
+            val targetFile = vm.uiState.value.files.first { it.id == savedRec.id }
+
+            // 1. Share to Messages thread inside OMISSI
+            vm.shareVirtualFileToThread("t1", targetFile, "Voici le document")
+            val t1 = vm.uiState.value.messageThreads.first { it.id == "t1" }
+            val lastMsg = t1.messages.last()
+            assertEquals("Voici le document", lastMsg.text)
+            assertEquals("contrat.txt", lastMsg.attachment?.name)
+
+            // 2. Share to Vault
+            val initialSecrets = vm.uiState.value.vaultSecrets.size
+            vm.shareVirtualFileToVault(targetFile)
+            assertEquals(initialSecrets + 1, vm.uiState.value.vaultSecrets.size)
+            assertTrue(vm.uiState.value.vaultSecrets.first().title.contains("contrat.txt"))
+
+            // 3. Create Cloud Drop code & receive it back into virtual storage
+            vm.createCloudShareCode(targetFile)
+            val generatedCode = vm.uiState.value.lastCreatedShareCode
+            assertNotNull(generatedCode)
+            assertFalse(vm.uiState.value.isSharingBusy)
+
+            val filesBeforeReceive = fakeBridge.loadVirtualFiles().size
+            vm.receiveCloudShareCode(generatedCode!!)
+            assertFalse(vm.uiState.value.isSharingBusy)
+            assertEquals(filesBeforeReceive + 1, fakeBridge.loadVirtualFiles().size)
+            assertTrue(fakeBridge.lastSavedBytes.contentEquals(docBytes))
+
+            // 4. Create new chat & import phone contact
+            val createdTid = vm.openNewChatThread("Awa Traoré", "+225 07 11 22 33 44")
+            assertNotNull(createdTid)
+            assertEquals(createdTid, vm.uiState.value.activeThreadId)
+            val imported = vm.importContactPerson("Awa Traoré", "+225 07 11 22 33 44")
+            assertNotNull(imported)
+            assertTrue(vm.uiState.value.contacts.any { it.name == "Awa Traoré" })
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
 }
 
 private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {
     private val records = mutableListOf<com.example.device.VirtualFileRecord>()
+    private val payloadByPath = mutableMapOf<String, ByteArray>()
     var torchEnabled: Boolean = false
+    var lastSavedBytes: ByteArray = ByteArray(0)
 
     override fun readPhysicalTelemetry() = com.example.device.PhysicalDeviceTelemetry(
         ramTotalGb = 12.0f,
@@ -517,6 +623,44 @@ private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {
     }
 
     override fun exportVirtualFile(localPath: String, destUri: android.net.Uri) = Result.success(Unit)
+
+    override fun saveVirtualBytes(
+        fileName: String,
+        mimeType: String?,
+        bytes: ByteArray,
+    ): Result<com.example.device.VirtualFileRecord> {
+        lastSavedBytes = bytes
+        val path = "/tmp/${fileName}_${records.size + 1}"
+        payloadByPath[path] = bytes
+        val rec = com.example.device.VirtualFileRecord(
+            id = "drop_${records.size + 1}",
+            name = fileName,
+            category = com.example.device.categorizeMimeType(mimeType, fileName),
+            sizeBytes = bytes.size.toLong(),
+            sizeLabel = com.example.device.formatBytesFr(bytes.size.toLong()),
+            dateLabel = "Maintenant",
+            localPath = path,
+            mimeType = mimeType ?: "application/octet-stream",
+        )
+        records.add(0, rec)
+        return Result.success(rec)
+    }
+
+    override fun prepareBytesForCloudDrop(
+        localPath: String,
+        mimeType: String?,
+    ): Result<Pair<ByteArray, String>> {
+        val bytes = payloadByPath[localPath] ?: "dummy".toByteArray()
+        return Result.success(bytes to (mimeType ?: "application/octet-stream"))
+    }
+}
+
+private class FakeVirtualAppStore : com.example.ui.phone.LocalVirtualAppStore {
+    private var storedApps: List<com.example.ui.phone.VirtualInstalledApp> = emptyList()
+    override fun loadApps() = storedApps
+    override fun saveApps(apps: List<com.example.ui.phone.VirtualInstalledApp>) {
+        storedApps = apps
+    }
 }
 
 private class FakePinStore : com.example.ui.phone.LocalPinStore {
@@ -542,6 +686,7 @@ private class FakeCloudSync(
     val addedFiles = mutableListOf<com.example.ui.phone.FileEntry>()
     val profileUpdates = mutableMapOf<String, Any>()
     val cloudProviderStates = mutableMapOf<String, Boolean>()
+    private val sharedDrops = mutableMapOf<String, com.example.cloud.OmissiSharedDropDoc>()
     var seedCompleted = false
     var seedCompletedBeforeFirstUpdate = false
 
@@ -607,5 +752,34 @@ private class FakeCloudSync(
     override suspend fun setCloudProviderEnabled(userId: String, providerId: String, enabled: Boolean): Result<Unit> {
         cloudProviderStates[providerId] = enabled
         return Result.success(Unit)
+    }
+
+    override suspend fun publishSharedDrop(
+        userId: String,
+        senderName: String,
+        fileName: String,
+        mimeType: String,
+        category: String,
+        sizeBytes: Long,
+        payloadBase64: String,
+    ): Result<String> {
+        val code = "OM${1000 + sharedDrops.size}"
+        sharedDrops[code] = com.example.cloud.OmissiSharedDropDoc(
+            shareCode = code,
+            senderUid = userId,
+            senderName = senderName,
+            fileName = fileName,
+            mimeType = mimeType,
+            category = category,
+            sizeBytes = sizeBytes,
+            payloadBase64 = payloadBase64,
+        )
+        return Result.success(code)
+    }
+
+    override suspend fun fetchSharedDrop(shareCode: String): Result<com.example.cloud.OmissiSharedDropDoc> {
+        val doc = sharedDrops[shareCode]
+            ?: return Result.failure(IllegalArgumentException("Code introuvable"))
+        return Result.success(doc)
     }
 }

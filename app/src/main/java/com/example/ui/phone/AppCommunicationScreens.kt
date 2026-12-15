@@ -1,8 +1,10 @@
 package com.example.ui.phone
 
+import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -34,29 +37,48 @@ import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,19 +102,46 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.example.device.shareVirtualFileExternally
-import java.io.File
+import com.example.device.createPickPhoneContactIntent
+import com.example.device.openRealPhoneDialer
+import com.example.device.openRealSmsComposer
+import com.example.device.resolvePickedPhoneContact
 import kotlinx.coroutines.delay
+import java.io.File
 
 @Composable
 fun MessagesAppScreen(
     uiState: PhoneUiState,
     onOpenThread: (String) -> Unit,
     onCloseThread: () -> Unit,
-    onSendMessage: (String, String) -> Unit,
+    onSendMessage: (String, String, VirtualAttachment?) -> Unit,
+    onNewChat: (String, String?) -> Unit = { _, _ -> },
+    onAttachVirtualFile: (String, FileEntry) -> Unit = { _, _ -> },
+    onOpenAttachment: (VirtualAttachment) -> Unit = {},
+    onImportPhysicalUris: (List<android.net.Uri>) -> Unit = {},
+    onReceiveCloudCode: (String) -> Unit = {},
+    onDismissStatus: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val activeThread = uiState.messageThreads.find { it.id == uiState.activeThreadId }
+    var showNewChatDialog by remember { mutableStateOf(false) }
+    var showReceiveDialog by remember { mutableStateOf(false) }
+    var newNameDraft by remember { mutableStateOf("") }
+    var newPhoneDraft by remember { mutableStateOf("") }
+
+    val pickContactLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val picked = resolvePickedPhoneContact(context, result.data?.data)
+            if (picked != null) {
+                newNameDraft = picked.first
+                newPhoneDraft = picked.second
+                showNewChatDialog = true
+            }
+        }
+    }
 
     if (activeThread == null) {
         Column(
@@ -104,19 +153,66 @@ fun MessagesAppScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Messages",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Text(
-                        text = "${uiState.messageThreads.size} conversations",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Messages",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            text = "${uiState.messageThreads.size} conversations • Partage virtuel & SMS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { showReceiveDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("messages_receive_code_button"),
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("Code")
+                        }
+                        FilledTonalButton(
+                            onClick = { showNewChatDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("messages_new_chat_button"),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("Nouveau")
+                        }
+                    }
+                }
+            }
+
+            if (uiState.virtualStatusMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0x1F10B981),
+                    border = BorderStroke(1.dp, Color(0x5510B981)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                        Text(uiState.virtualStatusMessage, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = onDismissStatus) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Fermer", modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
             }
 
@@ -176,7 +272,9 @@ fun MessagesAppScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = lastMsg?.text.orEmpty(),
+                                        text = lastMsg?.attachment?.let { "📎 ${it.name}" }
+                                            ?: lastMsg?.text
+                                            ?: (thread.phoneNumber ?: "Nouvelle discussion OMISSI"),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -208,6 +306,16 @@ fun MessagesAppScreen(
         }
     } else {
         var draft by remember(activeThread.id) { mutableStateOf("") }
+        var showAttachSheet by remember { mutableStateOf(false) }
+
+        val pickImageLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5),
+        ) { uris ->
+            if (uris.isNotEmpty()) {
+                onImportPhysicalUris(uris)
+            }
+        }
+
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -242,17 +350,35 @@ fun MessagesAppScreen(
                             color = Color.White,
                         )
                     }
-                    Spacer(modifier = Modifier.size(12.dp))
-                    Column {
+                    Spacer(modifier = Modifier.size(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = activeThread.contactName,
                             style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "En ligne • SMS / RCS",
+                            text = activeThread.phoneNumber ?: "En ligne • OMISSI Chat",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFF10B981),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    IconButton(
+                        onClick = { openRealPhoneDialer(context, activeThread.phoneNumber.orEmpty()) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(Icons.Rounded.Call, contentDescription = "Appel SIM réel", tint = Color(0xFF16A34A))
+                    }
+                    IconButton(
+                        onClick = { openRealSmsComposer(context, activeThread.phoneNumber.orEmpty(), draft) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("message_real_sms_button"),
+                    ) {
+                        Icon(Icons.Rounded.Sms, contentDescription = "Envoyer en SMS réel", tint = Color(0xFF38BDF8))
                     }
                 }
             }
@@ -270,7 +396,7 @@ fun MessagesAppScreen(
                         horizontalArrangement = if (msg.isFromMe) Arrangement.End else Arrangement.Start,
                     ) {
                         Surface(
-                            modifier = Modifier.widthIn(max = 280.dp),
+                            modifier = Modifier.widthIn(max = 288.dp),
                             shape = RoundedCornerShape(
                                 topStart = 18.dp,
                                 topEnd = 18.dp,
@@ -279,13 +405,73 @@ fun MessagesAppScreen(
                             ),
                             color = if (msg.isFromMe) Color(0xFF2563EB) else MaterialTheme.colorScheme.surfaceVariant,
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val att = msg.attachment
+                                if (att != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (msg.isFromMe) Color.Black.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onOpenAttachment(att) }
+                                            .testTag("message_attachment_${att.fileId}"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (att.category == "Images" && !att.localPath.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = File(att.localPath),
+                                                    contentDescription = att.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(132.dp)
+                                                        .clip(RoundedCornerShape(8.dp)),
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = when (att.category) {
+                                                        "Images" -> Icons.Rounded.Image
+                                                        "Audio" -> Icons.Rounded.AudioFile
+                                                        "Installations" -> Icons.Rounded.Folder
+                                                        else -> Icons.Rounded.Description
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = if (msg.isFromMe) Color(0xFFFDE68A) else Color(0xFF2563EB),
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = att.name,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = if (msg.isFromMe) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = "${att.category} • ${att.sizeLabel} • Ouvrir",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (msg.isFromMe) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = msg.text,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (msg.isFromMe) Color.White else MaterialTheme.colorScheme.onSurface,
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = msg.time,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -301,14 +487,22 @@ fun MessagesAppScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    IconButton(
+                        onClick = { showAttachSheet = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("message_attach_button"),
+                    ) {
+                        Icon(Icons.Rounded.AttachFile, contentDescription = "Joindre un fichier virtuel")
+                    }
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
-                        placeholder = { Text("Écrire un message…") },
+                        placeholder = { Text("Message OMISSI…") },
                         singleLine = true,
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
@@ -317,7 +511,7 @@ fun MessagesAppScreen(
                     )
                     FilledIconButton(
                         onClick = {
-                            onSendMessage(activeThread.id, draft)
+                            onSendMessage(activeThread.id, draft, null)
                             draft = ""
                         },
                         enabled = draft.isNotBlank(),
@@ -333,6 +527,131 @@ fun MessagesAppScreen(
                 }
             }
         }
+
+        if (showAttachSheet) {
+            AlertDialog(
+                onDismissRequest = { showAttachSheet = false },
+                title = { Text("Partager un fichier virtuel") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                pickImageLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Importer photo du téléphone")
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(uiState.files, key = { it.id }) { file ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onAttachVirtualFile(activeThread.id, file)
+                                            showAttachSheet = false
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = when (file.category) {
+                                                "Images" -> Icons.Rounded.Image
+                                                "Audio" -> Icons.Rounded.AudioFile
+                                                "Installations" -> Icons.Rounded.Folder
+                                                else -> Icons.Rounded.Description
+                                            },
+                                            contentDescription = null,
+                                            tint = Color(0xFF10B981),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(file.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${file.category} • ${file.sizeLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showAttachSheet = false }) { Text("Fermer") }
+                },
+            )
+        }
+    }
+
+    if (showNewChatDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewChatDialog = false },
+            title = { Text("Nouvelle conversation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { runCatching { pickContactLauncher.launch(createPickPhoneContactIntent()) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Choisir un contact du téléphone")
+                    }
+                    OutlinedTextField(
+                        value = newNameDraft,
+                        onValueChange = { newNameDraft = it },
+                        label = { Text("Nom du contact") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = newPhoneDraft,
+                        onValueChange = { newPhoneDraft = it },
+                        label = { Text("Numéro de téléphone (optionnel)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = newNameDraft.isNotBlank() || newPhoneDraft.isNotBlank(),
+                    onClick = {
+                        onNewChat(newNameDraft, newPhoneDraft.takeIf { it.isNotBlank() })
+                        newNameDraft = ""
+                        newPhoneDraft = ""
+                        showNewChatDialog = false
+                    },
+                ) {
+                    Text("Ouvrir")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewChatDialog = false }) { Text("Annuler") }
+            },
+        )
+    }
+
+    if (showReceiveDialog) {
+        ReceiveShareCodeDialog(
+            uiState = uiState,
+            onDismiss = { showReceiveDialog = false },
+            onReceiveCode = onReceiveCloudCode,
+        )
     }
 }
 
@@ -344,11 +663,27 @@ fun PhoneAppScreen(
     onBackspace: () -> Unit,
     onStartCall: (String, String?) -> Unit,
     onEndCall: () -> Unit,
+    onSetDialNumber: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+
+    val pickContactLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val picked = resolvePickedPhoneContact(context, result.data?.data)
+            if (picked != null && picked.second.isNotBlank()) {
+                onSetDialNumber(picked.second)
+            }
+        }
+    }
+
     if (uiState.activeCallNumber != null) {
         ActiveCallOverlay(
             callee = uiState.activeCallNumber,
+            rawNumber = uiState.dialerInput.ifBlank { uiState.activeCallNumber },
+            onOpenRealDialer = { openRealPhoneDialer(context, uiState.dialerInput.ifBlank { uiState.activeCallNumber }) },
             onEndCall = onEndCall,
             modifier = modifier,
         )
@@ -379,27 +714,58 @@ fun PhoneAppScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(72.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = uiState.dialerInput.ifEmpty { "Composer un numéro" },
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = if (uiState.dialerInput.isEmpty()) 18.sp else 28.sp,
-                        ),
-                        color = if (uiState.dialerInput.isEmpty()) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onBackground
-                        },
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = uiState.dialerInput.ifEmpty { "Composer un numéro" },
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = if (uiState.dialerInput.isEmpty()) 18.sp else 28.sp,
+                            ),
+                            color = if (uiState.dialerInput.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onBackground
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilledTonalButton(
+                            onClick = { runCatching { pickContactLauncher.launch(createPickPhoneContactIntent()) } },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("phone_pick_contact_button"),
+                        ) {
+                            Icon(Icons.Rounded.Contacts, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Contacts tél.")
+                        }
+                        OutlinedButton(
+                            onClick = { openRealPhoneDialer(context, uiState.dialerInput) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("phone_real_dial_button"),
+                        ) {
+                            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Appel SIM réel")
+                        }
+                    }
                 }
 
                 val rows = listOf(
@@ -408,13 +774,13 @@ fun PhoneAppScreen(
                     listOf("7", "8", "9"),
                     listOf("*", "0", "#"),
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     rows.forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                             row.forEach { key ->
                                 Surface(
                                     modifier = Modifier
-                                        .size(68.dp)
+                                        .size(64.dp)
                                         .clip(CircleShape)
                                         .clickable { onAppendDigit(key) },
                                     shape = CircleShape,
@@ -437,9 +803,21 @@ fun PhoneAppScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Spacer(modifier = Modifier.size(48.dp))
+                    IconButton(
+                        onClick = { openRealSmsComposer(context, uiState.dialerInput) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(Icons.Rounded.Sms, contentDescription = "SMS réel", tint = Color(0xFF38BDF8))
+                    }
                     FloatingActionButton(
-                        onClick = { onStartCall(uiState.dialerInput, null) },
+                        onClick = {
+                            if (uiState.dialerInput.isNotBlank()) {
+                                onStartCall(uiState.dialerInput, null)
+                                openRealPhoneDialer(context, uiState.dialerInput)
+                            } else {
+                                openRealPhoneDialer(context, "")
+                            }
+                        },
                         containerColor = Color(0xFF16A34A),
                         contentColor = Color.White,
                         shape = CircleShape,
@@ -478,6 +856,7 @@ fun PhoneAppScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
                                 val (icon, tint) = when (log.type) {
                                     CallType.INCOMING -> Icons.AutoMirrored.Rounded.CallReceived to Color(0xFF10B981)
@@ -494,15 +873,26 @@ fun PhoneAppScreen(
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { onStartCall(log.number, log.name) },
-                                modifier = Modifier.minimumInteractiveComponentSize(),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Call,
-                                    contentDescription = "Rappeler ${log.name}",
-                                    tint = Color(0xFF16A34A),
-                                )
+                            Row {
+                                IconButton(
+                                    onClick = { openRealSmsComposer(context, log.number) },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(Icons.Rounded.Sms, contentDescription = "SMS ${log.name}", tint = Color(0xFF38BDF8))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onStartCall(log.number, log.name)
+                                        openRealPhoneDialer(context, log.number)
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = "Rappeler ${log.name}",
+                                        tint = Color(0xFF16A34A),
+                                    )
+                                }
                             }
                         }
                     }
@@ -515,6 +905,8 @@ fun PhoneAppScreen(
 @Composable
 private fun ActiveCallOverlay(
     callee: String,
+    rawNumber: String,
+    onOpenRealDialer: () -> Unit,
     onEndCall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -572,6 +964,11 @@ private fun ActiveCallOverlay(
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color(0xFF6EE7B7),
             )
+            OutlinedButton(onClick = onOpenRealDialer) {
+                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                Spacer(Modifier.size(6.dp))
+                Text("Composer sur réseau SIM ($rawNumber)", color = Color.White)
+            }
         }
 
         Column(
@@ -622,10 +1019,16 @@ fun GalleryAppScreen(
     onImportPhotos: (List<android.net.Uri>) -> Unit = {},
     onDeletePhoto: (String) -> Unit = {},
     onExportPhoto: (String, android.net.Uri) -> Unit = { _, _ -> },
+    onShareToThread: (String, FileEntry, String) -> Unit = { _, _, _ -> },
+    onShareToNewRecipient: (String, String, FileEntry, String) -> Unit = { _, _, _, _ -> },
+    onShareToVault: (FileEntry) -> Unit = {},
+    onCreateCloudShareCode: (FileEntry) -> Unit = {},
+    onClearShareCode: () -> Unit = {},
+    onOpenCloudExtensions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val selectedPhoto = uiState.galleryPhotos.find { it.id == uiState.selectedPhotoId }
+    var shareTargetFile by remember { mutableStateOf<FileEntry?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12),
@@ -679,7 +1082,7 @@ fun GalleryAppScreen(
                         }
                     }
 
-                    androidx.compose.material3.FilledTonalButton(
+                    FilledTonalButton(
                         onClick = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -772,16 +1175,24 @@ fun GalleryAppScreen(
                         color = Color.White.copy(alpha = 0.7f),
                     )
                 }
+                IconButton(
+                    onClick = {
+                        shareTargetFile = uiState.files.find { it.id == selectedPhoto.id } ?: FileEntry(
+                            id = selectedPhoto.id,
+                            name = "${selectedPhoto.title}.jpg",
+                            category = "Images",
+                            sizeLabel = selectedPhoto.resolution,
+                            dateLabel = selectedPhoto.dateLabel,
+                            localPath = selectedPhoto.localPath,
+                            mimeType = "image/jpeg",
+                        )
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Partager dans OMISSI", tint = Color.White)
+                }
                 val localPath = selectedPhoto.localPath
                 if (localPath != null) {
-                    IconButton(
-                        onClick = {
-                            shareVirtualFileExternally(context, localPath, selectedPhoto.title, "image/jpeg")
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Partager", tint = Color.White)
-                    }
                     IconButton(
                         onClick = {
                             pendingExportPath = localPath
@@ -836,6 +1247,21 @@ fun GalleryAppScreen(
                 }
             }
         }
+    }
+
+    val pendingShare = shareTargetFile
+    if (pendingShare != null) {
+        VirtualShareDialog(
+            file = pendingShare,
+            uiState = uiState,
+            onDismiss = { shareTargetFile = null },
+            onShareToThread = onShareToThread,
+            onShareToNewRecipient = onShareToNewRecipient,
+            onShareToVault = onShareToVault,
+            onCreateCloudCode = onCreateCloudShareCode,
+            onOpenCloudExtensions = onOpenCloudExtensions,
+            onClearShareCode = onClearShareCode,
+        )
     }
 }
 
@@ -905,11 +1331,24 @@ fun ContactsAppScreen(
     uiState: PhoneUiState,
     onCallContact: (ContactPerson) -> Unit,
     onMessageContact: (ContactPerson) -> Unit,
+    onImportPhoneContact: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var filter by remember { mutableStateOf("") }
     val filtered = uiState.contacts.filter {
-        filter.isBlank() || it.name.contains(filter, ignoreCase = true) || it.role.contains(filter, ignoreCase = true)
+        filter.isBlank() || it.name.contains(filter, ignoreCase = true) || it.role.contains(filter, ignoreCase = true) || it.phone.contains(filter, ignoreCase = true)
+    }
+
+    val pickContactLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val picked = resolvePickedPhoneContact(context, result.data?.data)
+            if (picked != null) {
+                onImportPhoneContact(picked.first, picked.second)
+            }
+        }
     }
 
     Column(
@@ -919,7 +1358,23 @@ fun ContactsAppScreen(
     ) {
         Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                Text("Contacts", style = MaterialTheme.typography.headlineSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Contacts", style = MaterialTheme.typography.headlineSmall)
+                    FilledTonalButton(
+                        onClick = { runCatching { pickContactLauncher.launch(createPickPhoneContactIntent()) } },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("contacts_import_phone_button"),
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Importer")
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = filter,
@@ -949,7 +1404,7 @@ fun ContactsAppScreen(
                             .fillMaxWidth()
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -971,9 +1426,17 @@ fun ContactsAppScreen(
                             )
                         }
                         IconButton(onClick = { onMessageContact(contact) }) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Message", tint = Color(0xFF3B82F6))
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Message OMISSI", tint = Color(0xFF3B82F6))
                         }
-                        IconButton(onClick = { onCallContact(contact) }) {
+                        IconButton(onClick = { openRealSmsComposer(context, contact.phone) }) {
+                            Icon(Icons.Rounded.Sms, contentDescription = "SMS réel", tint = Color(0xFF38BDF8))
+                        }
+                        IconButton(
+                            onClick = {
+                                onCallContact(contact)
+                                openRealPhoneDialer(context, contact.phone)
+                            },
+                        ) {
                             Icon(Icons.Rounded.Call, contentDescription = "Appeler", tint = Color(0xFF16A34A))
                         }
                     }

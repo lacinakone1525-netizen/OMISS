@@ -286,7 +286,7 @@ fun WebAppScreen(
                                                 val allowInWebView = (scheme == "https" || scheme == "http") && (
                                                     host == WebAppUiState.ALLOWED_HOST ||
                                                         host.endsWith(".netlify.app") ||
-                                                        (uiState.isPortalMode && scheme == "https")
+                                                        uiState.isPortalMode
                                                     )
                                                 if (allowInWebView) {
                                                     return false

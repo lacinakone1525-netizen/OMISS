@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.hardware.camera2.CameraCharacteristics
@@ -20,6 +22,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Environment
 import android.os.StatFs
+import android.provider.ContactsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
@@ -28,6 +31,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,6 +99,8 @@ interface DeviceHardwareBridge {
     fun registerAudioRecording(file: File, title: String, durationSec: Int): VirtualFileRecord
     fun deleteVirtualFile(localPath: String): Boolean
     fun exportVirtualFile(localPath: String, destUri: Uri): Result<Unit>
+    fun saveVirtualBytes(fileName: String, mimeType: String?, bytes: ByteArray): Result<VirtualFileRecord>
+    fun prepareBytesForCloudDrop(localPath: String, mimeType: String?): Result<Pair<ByteArray, String>>
 }
 
 class AndroidDeviceHardwareBridge(
@@ -397,6 +403,85 @@ class AndroidDeviceHardwareBridge(
         } ?: error("Impossible d'écrire vers la destination du téléphone")
     }
 
+    override fun saveVirtualBytes(
+        fileName: String,
+        mimeType: String?,
+        bytes: ByteArray,
+    ): Result<VirtualFileRecord> = runCatching {
+        require(bytes.isNotEmpty()) { "Contenu de fichier vide" }
+        val cleanName = sanitizeFileName(fileName)
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(cleanName.substringAfterLast('.', "").lowercase(Locale.ROOT))
+            ?: "application/octet-stream"
+        val category = categorizeMimeType(resolvedMime, cleanName)
+        val subdir = when (category) {
+            "Images" -> "photos"
+            "Audio" -> "audio"
+            "Documents" -> "documents"
+            else -> "imports"
+        }
+        val targetDir = File(virtualRoot, subdir).apply { mkdirs() }
+        val destFile = uniqueTargetFile(targetDir, cleanName)
+        destFile.writeBytes(bytes)
+        val actualSize = destFile.length().coerceAtLeast(bytes.size.toLong())
+        val record = VirtualFileRecord(
+            id = "vf_${System.currentTimeMillis()}_${destFile.name.hashCode().toUInt()}",
+            name = cleanName,
+            category = category,
+            sizeBytes = actualSize,
+            sizeLabel = formatBytesFr(actualSize),
+            dateLabel = dateFormatter.format(Date()),
+            localPath = destFile.absolutePath,
+            mimeType = resolvedMime,
+            createdAtMs = System.currentTimeMillis(),
+        )
+        prependRecord(record)
+        record
+    }
+
+    override fun prepareBytesForCloudDrop(
+        localPath: String,
+        mimeType: String?,
+    ): Result<Pair<ByteArray, String>> = runCatching {
+        val file = File(localPath)
+        require(file.exists()) { "Fichier local introuvable pour l'envoi Cloud" }
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
+            ?: "application/octet-stream"
+        val maxRawBytes = 550_000
+        if (file.length() <= maxRawBytes) {
+            return@runCatching file.readBytes() to resolvedMime
+        }
+        if (resolvedMime.startsWith("image/")) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > 1280 || bounds.outHeight / sampleSize > 1280) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+                ?: error("Impossible de compresser l'image pour le transfert Cloud")
+            try {
+                var quality = 85
+                var compressed: ByteArray
+                do {
+                    val baos = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    compressed = baos.toByteArray()
+                    quality -= 15
+                } while (compressed.size > maxRawBytes && quality >= 35)
+                require(compressed.size <= maxRawBytes) {
+                    "Image trop volumineuse (> 550 Ko) pour un code OMISSI direct. Utilisez Extension Cloud."
+                }
+                return@runCatching compressed to "image/jpeg"
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        error("Ce fichier (${formatBytesFr(file.length())}) dépasse 550 Ko pour un transfert direct par code. Utilisez Extension Cloud.")
+    }
+
     private fun prependRecord(record: VirtualFileRecord) {
         val existing = readIndex().filterNot { it.localPath == record.localPath }
         writeIndex(listOf(record) + existing)
@@ -644,6 +729,84 @@ fun openAppPermissionSettings(context: Context) {
     runCatching { context.startActivity(intent) }
 }
 
+fun openRealPhoneDialer(context: Context, rawNumber: String) {
+    val clean = rawNumber.trim()
+    val uri = if (clean.isEmpty()) Uri.parse("tel:") else Uri.parse("tel:${Uri.encode(clean)}")
+    val intent = Intent(Intent.ACTION_DIAL, uri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Aucune application Téléphone disponible", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun openRealSmsComposer(context: Context, rawNumber: String, body: String = "") {
+    val clean = rawNumber.trim()
+    val uri = if (clean.isEmpty()) Uri.parse("smsto:") else Uri.parse("smsto:${Uri.encode(clean)}")
+    val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
+        if (body.isNotBlank()) putExtra("sms_body", body)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Aucune application SMS installée", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun createPickPhoneContactIntent(): Intent =
+    Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+
+fun resolvePickedPhoneContact(context: Context, uri: Uri?): Pair<String, String>? {
+    if (uri == null) return null
+    val projection = arrayOf(
+        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+        ContactsContract.CommonDataKinds.Phone.NUMBER,
+    )
+    return runCatching {
+        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
+            val number = if (numIdx >= 0) cursor.getString(numIdx)?.trim().orEmpty() else ""
+            if (number.isBlank() && name.isBlank()) null
+            else (name.ifBlank { number }) to number
+        }
+    }.getOrNull()
+}
+
+fun openGooglePlayStore(context: Context, query: String = "") {
+    val cleanQuery = query.trim()
+    val marketUri = if (cleanQuery.isEmpty()) {
+        Uri.parse("market://search?c=apps&q=apps")
+    } else {
+        Uri.parse("market://search?c=apps&q=${Uri.encode(cleanQuery)}")
+    }
+    val webUri = if (cleanQuery.isEmpty()) {
+        Uri.parse("https://play.google.com/store/apps")
+    } else {
+        Uri.parse("https://play.google.com/store/search?q=${Uri.encode(cleanQuery)}&c=apps")
+    }
+    val marketIntent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(marketIntent)
+    } catch (_: ActivityNotFoundException) {
+        val webIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(webIntent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "Google Play Store indisponible sur cet appareil", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
 fun isDeviceBiometricReady(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val bm = context.getSystemService(BiometricManager::class.java) ?: return false
@@ -717,5 +880,60 @@ fun categorizeMimeType(mimeType: String?, fileName: String): String {
         lowerName.endsWith(".apk") ||
             lowerMime == "application/vnd.android.package-archive" -> "Installations"
         else -> "Documents"
+    }
+}
+
+object OmissiBase64 {
+    private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    private val DECODE_TABLE = IntArray(128) { -1 }.apply {
+        for (i in ALPHABET.indices) this[ALPHABET[i].code] = i
+    }
+
+    fun encode(data: ByteArray): String {
+        val sb = StringBuilder(((data.size + 2) / 3) * 4)
+        var i = 0
+        while (i < data.size) {
+            val b0 = data[i].toInt() and 0xFF
+            val has1 = i + 1 < data.size
+            val has2 = i + 2 < data.size
+            val b1 = if (has1) data[i + 1].toInt() and 0xFF else 0
+            val b2 = if (has2) data[i + 2].toInt() and 0xFF else 0
+            sb.append(ALPHABET[b0 shr 2])
+            sb.append(ALPHABET[((b0 and 0x03) shl 4) or (b1 shr 4)])
+            sb.append(if (has1) ALPHABET[((b1 and 0x0F) shl 2) or (b2 shr 6)] else '=')
+            sb.append(if (has2) ALPHABET[b2 and 0x3F] else '=')
+            i += 3
+        }
+        return sb.toString()
+    }
+
+    fun decode(input: String): ByteArray {
+        val clean = input.filterNot { it.isWhitespace() }
+        require(clean.length % 4 == 0) { "Données Base64 invalides" }
+        if (clean.isEmpty()) return ByteArray(0)
+        val padding = clean.takeLast(2).count { it == '=' }
+        val out = ByteArray((clean.length / 4) * 3 - padding)
+        var outIdx = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = charVal(clean[i])
+            val c1 = charVal(clean[i + 1])
+            val ch2 = clean[i + 2]
+            val ch3 = clean[i + 3]
+            val c2 = if (ch2 == '=') 0 else charVal(ch2)
+            val c3 = if (ch3 == '=') 0 else charVal(ch3)
+            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+            out[outIdx++] = ((triple shr 16) and 0xFF).toByte()
+            if (ch2 != '=' && outIdx < out.size) out[outIdx++] = ((triple shr 8) and 0xFF).toByte()
+            if (ch3 != '=' && outIdx < out.size) out[outIdx++] = (triple and 0xFF).toByte()
+            i += 4
+        }
+        return out
+    }
+
+    private fun charVal(c: Char): Int {
+        val v = if (c.code < 128) DECODE_TABLE[c.code] else -1
+        require(v >= 0) { "Caractère Base64 invalide" }
+        return v
     }
 }

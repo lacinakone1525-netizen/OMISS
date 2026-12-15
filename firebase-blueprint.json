@@ -163,6 +163,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "providerId", "enabled", "createdAt", "updatedAt"]
+    },
+    "OmissiSharedDrop": {
+      "title": "OmissiSharedDrop",
+      "description": "Direct virtual-to-virtual OMISSI Cloud file drop addressed by an unguessable share code.",
+      "type": "object",
+      "properties": {
+        "shareCode": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["Images", "Audio", "Documents", "Installations"]
+        },
+        "sizeBytes": { "type": "integer" },
+        "payloadBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shareCode", "senderUid", "senderName", "fileName", "mimeType", "category", "sizeBytes", "payloadBase64", "createdAt"]
     }
   },
   "firestore": {
@@ -189,6 +209,10 @@
     "/users/{userId}/cloudProviders/{providerId}": {
       "schema": { "$ref": "#/entities/OmissiCloudProvider" },
       "description": "Activation status of reliable external free cloud storage providers in OMISSI."
+    },
+    "/sharedDrops/{shareCode}": {
+      "schema": { "$ref": "#/entities/OmissiSharedDrop" },
+      "description": "Direct virtual-to-virtual OMISSI Cloud file transfer drops fetched by exact share code."
     }
   }
 }

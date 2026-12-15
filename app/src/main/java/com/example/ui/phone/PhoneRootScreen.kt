@@ -40,6 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,6 +62,7 @@ fun PhoneRootScreen(
     modifier: Modifier = Modifier,
 ) {
     val unreadMessages = uiState.messageThreads.sumOf { it.unreadCount }
+    var pendingShareVoiceFile by remember { mutableStateOf<FileEntry?>(null) }
     val isLauncherLightContent = uiState.activeApp == null ||
         uiState.activeApp == PhoneAppId.VAULT ||
         uiState.activeApp == PhoneAppId.CALCULATOR ||
@@ -131,6 +136,8 @@ fun PhoneRootScreen(
                             onPrivateSpaceClear = viewModel::clearPrivateSpacePin,
                             onLockPrivateSpace = viewModel::lockPrivateSpace,
                             onPrivateSpaceBiometricUnlock = viewModel::unlockPrivateSpaceWithBiometrics,
+                            onVirtualAppClick = viewModel::openVirtualApp,
+                            onOpenStore = { viewModel.openApp(PhoneAppId.STORE) },
                         )
 
                         PhoneAppId.VAULT -> AppVaultScreen(
@@ -149,6 +156,12 @@ fun PhoneRootScreen(
                             onOpenThread = viewModel::openThread,
                             onCloseThread = viewModel::closeThread,
                             onSendMessage = viewModel::sendMessage,
+                            onNewChat = { name, phone -> viewModel.openNewChatThread(name, phone) },
+                            onAttachVirtualFile = { threadId, file -> viewModel.shareVirtualFileToThread(threadId, file) },
+                            onOpenAttachment = viewModel::openAttachmentInOmissi,
+                            onImportPhysicalUris = viewModel::importPhysicalUris,
+                            onReceiveCloudCode = viewModel::receiveCloudShareCode,
+                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
                         )
 
                         PhoneAppId.PHONE -> PhoneAppScreen(
@@ -157,6 +170,7 @@ fun PhoneRootScreen(
                             onBackspace = viewModel::backspaceDialDigit,
                             onStartCall = viewModel::startCall,
                             onEndCall = viewModel::endCall,
+                            onSetDialNumber = viewModel::setDialNumber,
                         )
 
                         PhoneAppId.GALLERY -> GalleryAppScreen(
@@ -166,6 +180,15 @@ fun PhoneRootScreen(
                             onImportPhotos = viewModel::importPhysicalUris,
                             onDeletePhoto = viewModel::deleteFile,
                             onExportPhoto = viewModel::exportVirtualFile,
+                            onShareToThread = { threadId, file, note -> viewModel.shareVirtualFileToThread(threadId, file, note) },
+                            onShareToNewRecipient = { name, phone, file, note ->
+                                val tid = viewModel.openNewChatThread(name, phone)
+                                if (tid != null) viewModel.shareVirtualFileToThread(tid, file, note)
+                            },
+                            onShareToVault = viewModel::shareVirtualFileToVault,
+                            onCreateCloudShareCode = viewModel::createCloudShareCode,
+                            onClearShareCode = viewModel::clearLastShareCode,
+                            onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
                         )
 
                         PhoneAppId.CAMERA -> CameraAppScreen(
@@ -184,6 +207,19 @@ fun PhoneRootScreen(
                             onDeleteVoiceNote = viewModel::deleteFile,
                             onExportVoiceNote = viewModel::exportVirtualFile,
                             onSaveDictationAsNote = viewModel::addNote,
+                            onShareVoiceNoteInOmissi = { note ->
+                                pendingShareVoiceFile = uiState.files.find { it.id == note.id } ?: FileEntry(
+                                    id = note.id,
+                                    name = "${note.title}.m4a",
+                                    category = "Audio",
+                                    sizeLabel = note.sizeLabel,
+                                    dateLabel = note.dateLabel,
+                                    localPath = note.localPath,
+                                    mimeType = "audio/mp4",
+                                    durationSec = note.durationSec,
+                                    isVirtualDeviceFile = true,
+                                )
+                            },
                         )
 
                         PhoneAppId.MUSIC -> MusicAppScreen(
@@ -207,12 +243,22 @@ fun PhoneRootScreen(
                             onOpenCamera = { viewModel.openApp(PhoneAppId.CAMERA) },
                             onOpenRecorder = { viewModel.openApp(PhoneAppId.RECORDER) },
                             onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
+                            onShareToThread = { threadId, file, note -> viewModel.shareVirtualFileToThread(threadId, file, note) },
+                            onShareToNewRecipient = { name, phone, file, note ->
+                                val tid = viewModel.openNewChatThread(name, phone)
+                                if (tid != null) viewModel.shareVirtualFileToThread(tid, file, note)
+                            },
+                            onShareToVault = viewModel::shareVirtualFileToVault,
+                            onCreateCloudShareCode = viewModel::createCloudShareCode,
+                            onReceiveCloudCode = viewModel::receiveCloudShareCode,
+                            onClearShareCode = viewModel::clearLastShareCode,
                         )
 
                         PhoneAppId.CONTACTS -> ContactsAppScreen(
                             uiState = uiState,
                             onCallContact = { contact -> viewModel.startCall(contact.phone, contact.name) },
                             onMessageContact = viewModel::openChatWithContact,
+                            onImportPhoneContact = { name, phone -> viewModel.importContactPerson(name, phone) },
                         )
 
                         PhoneAppId.CALENDAR -> CalendarAppScreen()
@@ -270,6 +316,15 @@ fun PhoneRootScreen(
                             onResetStopwatch = viewModel::resetStopwatch,
                         )
 
+                        PhoneAppId.STORE -> OmissiStoreScreen(
+                            uiState = uiState,
+                            onInstallCatalogApp = viewModel::installVirtualApp,
+                            onInstallCustomApp = viewModel::installCustomVirtualApp,
+                            onUninstallApp = viewModel::uninstallVirtualApp,
+                            onOpenVirtualApp = viewModel::openVirtualApp,
+                            onDismissStatus = viewModel::dismissVirtualStatusMessage,
+                        )
+
                         PhoneAppId.WEB_APP -> WebAppScreen(
                             includeSystemBarsPadding = false,
                             initialUrl = uiState.webLaunchUrl,
@@ -278,6 +333,24 @@ fun PhoneRootScreen(
                             onExitToMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
                         )
                     }
+                }
+
+                val shareVoiceFile = pendingShareVoiceFile
+                if (shareVoiceFile != null) {
+                    VirtualShareDialog(
+                        file = shareVoiceFile,
+                        uiState = uiState,
+                        onDismiss = { pendingShareVoiceFile = null },
+                        onShareToThread = { threadId, file, note -> viewModel.shareVirtualFileToThread(threadId, file, note) },
+                        onShareToNewRecipient = { name, phone, file, note ->
+                            val tid = viewModel.openNewChatThread(name, phone)
+                            if (tid != null) viewModel.shareVirtualFileToThread(tid, file, note)
+                        },
+                        onShareToVault = viewModel::shareVirtualFileToVault,
+                        onCreateCloudCode = viewModel::createCloudShareCode,
+                        onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
+                        onClearShareCode = viewModel::clearLastShareCode,
+                    )
                 }
 
                 val updateAvailable = uiState.appUpdateStatus as? AppUpdateStatus.UpdateAvailable

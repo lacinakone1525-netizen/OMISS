@@ -94,6 +94,22 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidDropCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidSharedDrop(data, shareCode) {
+      return data.shareCode is string && data.shareCode == shareCode &&
+             data.senderUid is string && data.senderUid == request.auth.uid &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100 &&
+             data.category is string && data.category in ['Images', 'Audio', 'Documents', 'Installations'] &&
+             data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 560000 &&
+             data.payloadBase64 is string && data.payloadBase64.size() >= 1 && data.payloadBase64.size() <= 760000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get, list: if isOwner(userId);
 
@@ -199,6 +215,25 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(providerId);
       }
+    }
+
+    match /sharedDrops/{shareCode} {
+      // Never allow listing drop codes; signed-in users fetch only an exact code shared with them
+      allow list: if false;
+      allow get: if isSignedIn() && isValidDropCode(shareCode);
+      allow create: if isSignedIn() && isValidDropCode(shareCode) &&
+                       incoming().keys().hasAll([
+                         'shareCode', 'senderUid', 'senderName', 'fileName',
+                         'mimeType', 'category', 'sizeBytes', 'payloadBase64', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'shareCode', 'senderUid', 'senderName', 'fileName',
+                         'mimeType', 'category', 'sizeBytes', 'payloadBase64', 'createdAt'
+                       ]) &&
+                       isValidSharedDrop(incoming(), shareCode);
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidDropCode(shareCode) &&
+                       existing().senderUid == request.auth.uid;
     }
   }
 }

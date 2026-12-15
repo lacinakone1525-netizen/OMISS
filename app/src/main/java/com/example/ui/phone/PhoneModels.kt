@@ -24,6 +24,7 @@ enum class PhoneAppId(
     TASKS("Tâches"),
     SETTINGS("Paramètres"),
     MEMORY("Mémoire"),
+    STORE("Play Store"),
     WEB_APP("OMISSI Web"),
 }
 
@@ -53,11 +54,21 @@ enum class PhoneSpace(
     ),
 }
 
+data class VirtualAttachment(
+    val fileId: String,
+    val name: String,
+    val category: String,
+    val sizeLabel: String,
+    val mimeType: String? = null,
+    val localPath: String? = null,
+)
+
 data class ChatMessage(
     val id: String,
     val text: String,
     val time: String,
     val isFromMe: Boolean,
+    val attachment: VirtualAttachment? = null,
 )
 
 data class MessageThread(
@@ -68,6 +79,7 @@ data class MessageThread(
     val lastTime: String,
     val unreadCount: Int,
     val messages: List<ChatMessage>,
+    val phoneNumber: String? = null,
 )
 
 data class GalleryPhoto(
@@ -189,6 +201,25 @@ data class CloudStorageProvider(
     val categories: Set<CloudStorageCategory>,
 )
 
+data class VirtualInstalledApp(
+    val id: String,
+    val name: String,
+    val url: String,
+    val category: String,
+    val accentColorArgb: Long,
+    val iconLetter: String,
+)
+
+data class StoreCatalogApp(
+    val id: String,
+    val name: String,
+    val url: String,
+    val category: String,
+    val description: String,
+    val accentColorArgb: Long,
+    val iconLetter: String,
+)
+
 data class PhoneUiState(
     val activeApp: PhoneAppId? = null,
     val activeSpace: PhoneSpace = PhoneSpace.PERSONAL,
@@ -276,10 +307,15 @@ data class PhoneUiState(
     val cloudSyncActive: Boolean = false,
     val cloudSyncError: String? = null,
     val activeCloudProviderIds: Set<String> = emptySet(),
-    // Built-in Web / Cloud Portal
+    // Built-in Web / Cloud Portal & Store Apps
     val webLaunchUrl: String = "https://funny-basbousa-07e6fd.netlify.app/",
     val webLaunchTitle: String = "OMISSI Web",
     val webPortalMode: Boolean = false,
+    val installedVirtualApps: List<VirtualInstalledApp> = emptyList(),
+    val activeVirtualApp: VirtualInstalledApp? = null,
+    // Virtual File Sharing
+    val lastCreatedShareCode: String? = null,
+    val isSharingBusy: Boolean = false,
     // In-App Update Status
     val appVersionLabel: String = "v1.0 (build 1)",
     val appUpdateStatus: com.example.update.AppUpdateStatus = com.example.update.AppUpdateStatus.Idle,
@@ -295,6 +331,7 @@ object SamplePhoneData {
             avatarColor = Color(0xFF2563EB),
             lastTime = "09:32",
             unreadCount = 2,
+            phoneNumber = "+225 07 48 12 90 11",
             messages = listOf(
                 ChatMessage("m1", "Salut Lacina ! Tu as avancé sur OMISSI ?", "09:20", false),
                 ChatMessage("m2", "Oui, les animations d'ouverture et le coffre-fort sont prêts.", "09:26", true),
@@ -308,6 +345,7 @@ object SamplePhoneData {
             avatarColor = Color(0xFFDB2777),
             lastTime = "Hier",
             unreadCount = 0,
+            phoneNumber = "+225 05 22 94 10 34",
             messages = listOf(
                 ChatMessage("m4", "N'oublie pas la réunion de design à 14h.", "16:15", false),
                 ChatMessage("m5", "Bien reçu, j'y serai avec la démo.", "16:18", true),
@@ -320,6 +358,7 @@ object SamplePhoneData {
             avatarColor = Color(0xFF059669),
             lastTime = "Lun.",
             unreadCount = 1,
+            phoneNumber = "+225 01 40 77 88 12",
             messages = listOf(
                 ChatMessage("m6", "Déploiement Netlify validé à 100%.", "11:05", false),
                 ChatMessage("m7", "Parfait, on synchronise avec l'app Android.", "11:12", true),
@@ -333,6 +372,7 @@ object SamplePhoneData {
             avatarColor = Color(0xFFD97706),
             lastTime = "Dim.",
             unreadCount = 0,
+            phoneNumber = "+225 07 08 55 31 09",
             messages = listOf(
                 ChatMessage("m9", "Passe une excellente journée mon fils.", "08:02", false),
                 ChatMessage("m10", "Merci Maman, je t'appelle ce soir !", "08:15", true),
@@ -622,5 +662,26 @@ object SamplePhoneData {
             accentColor = Color(0xFF6366F1),
             categories = setOf(CloudStorageCategory.PRO_API),
         ),
+    )
+
+    val storeCatalog = listOf(
+        StoreCatalogApp("wa_web", "WhatsApp Web", "https://web.whatsapp.com", "Social", "Messagerie web indépendante dans OMISSI", 0xFF16A34A, "W"),
+        StoreCatalogApp("youtube", "YouTube", "https://m.youtube.com", "Médias", "Vidéos, musiques et chaînes en streaming", 0xFFEF4444, "Y"),
+        StoreCatalogApp("gmail", "Gmail", "https://mail.google.com", "Productivité", "Courriels et pièces jointes dans OMISSI", 0xFFEA4335, "G"),
+        StoreCatalogApp("gdrive", "Google Drive", "https://drive.google.com", "Productivité", "Documents et fichiers cloud Google", 0xFF2563EB, "D"),
+        StoreCatalogApp("telegram", "Telegram Web", "https://web.telegram.org", "Social", "Canaux et chats cloud rapides", 0xFF0EA5E9, "T"),
+        StoreCatalogApp("chatgpt", "ChatGPT", "https://chatgpt.com", "IA & Dev", "Assistant IA web conversationnel", 0xFF10B981, "C"),
+        StoreCatalogApp("tiktok", "TikTok", "https://www.tiktok.com", "Médias", "Vidéos courtes et créateurs", 0xFF111827, "♪"),
+        StoreCatalogApp("instagram", "Instagram", "https://www.instagram.com", "Social", "Photos, Reels et messages directs", 0xFFE11D48, "I"),
+        StoreCatalogApp("facebook", "Facebook", "https://m.facebook.com", "Social", "Réseau social et groupes communautaires", 0xFF1D4ED8, "f"),
+        StoreCatalogApp("x_social", "X (Twitter)", "https://x.com", "Social", "Actualités en temps réel", 0xFF0F172A, "X"),
+        StoreCatalogApp("spotify", "Spotify Web", "https://open.spotify.com", "Médias", "Musique et podcasts en streaming", 0xFF22C55E, "S"),
+        StoreCatalogApp("canva", "Canva", "https://www.canva.com", "Productivité", "Design graphique, affiches et présentations", 0xFF06B6D4, "Cv"),
+        StoreCatalogApp("maps", "Google Maps", "https://maps.google.com", "Productivité", "Cartes, itinéraires et lieux à proximité", 0xFF34A853, "M"),
+        StoreCatalogApp("wikipedia", "Wikipédia", "https://fr.m.wikipedia.org", "Productivité", "Encyclopédie libre multilingue", 0xFF64748B, "W"),
+        StoreCatalogApp("netflix", "Netflix", "https://www.netflix.com", "Médias", "Films, séries et documentaires", 0xFFB91C1C, "N"),
+        StoreCatalogApp("notion", "Notion", "https://www.notion.so", "Productivité", "Espace de notes et bases de connaissances", 0xFF334155, "No"),
+        StoreCatalogApp("github", "GitHub", "https://github.com", "IA & Dev", "Dépôts de code, Actions et projets", 0xFF1F2937, "Gh"),
+        StoreCatalogApp("linkedin", "LinkedIn", "https://www.linkedin.com", "Social", "Réseau professionnel et opportunités", 0xFF0284C7, "in"),
     )
 }

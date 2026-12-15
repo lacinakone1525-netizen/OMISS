@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.cloud.OmissiCloudSync
 import com.example.device.DeviceHardwareBridge
+import com.example.device.OmissiBase64
 import com.example.device.VirtualFileRecord
 import com.example.device.formatBytesFr
 import com.example.update.AppUpdateChecker
@@ -27,6 +28,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -66,6 +69,66 @@ class SharedPreferencesPinStore(
     }
 }
 
+interface LocalVirtualAppStore {
+    fun loadApps(): List<VirtualInstalledApp>
+    fun saveApps(apps: List<VirtualInstalledApp>)
+}
+
+class SharedPreferencesVirtualAppStore(
+    context: Context,
+    private val scopeKey: String = "local",
+) : LocalVirtualAppStore {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        "omissi_virtual_apps_prefs",
+        Context.MODE_PRIVATE,
+    )
+
+    override fun loadApps(): List<VirtualInstalledApp> {
+        val raw = prefs.getString("${scopeKey}_apps", null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    val url = obj.optString("url")
+                    if (id.isNotBlank() && name.isNotBlank() && url.isNotBlank()) {
+                        add(
+                            VirtualInstalledApp(
+                                id = id,
+                                name = name,
+                                url = url,
+                                category = obj.optString("category", "Web"),
+                                accentColorArgb = obj.optLong("accentColorArgb", 0xFF2563EB),
+                                iconLetter = obj.optString("iconLetter", name.take(1).uppercase(Locale.ROOT)),
+                            ),
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override fun saveApps(apps: List<VirtualInstalledApp>) {
+        val arr = JSONArray()
+        apps.forEach { app ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", app.id)
+                    put("name", app.name)
+                    put("url", app.url)
+                    put("category", app.category)
+                    put("accentColorArgb", app.accentColorArgb)
+                    put("iconLetter", app.iconLetter)
+                },
+            )
+        }
+        prefs.edit().putString("${scopeKey}_apps", arr.toString()).apply()
+    }
+}
+
 class PhoneViewModel(
     private val cloudRepository: OmissiCloudSync? = null,
     private val currentUserId: String? = null,
@@ -77,10 +140,12 @@ class PhoneViewModel(
     private val localPinStore: LocalPinStore? = null,
     private val hardwareBridge: DeviceHardwareBridge? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val localVirtualAppStore: LocalVirtualAppStore? = null,
 ) : ViewModel() {
 
     private val initialPinConfig = localPinStore?.loadPinConfig()
         ?.takeIf { it.configured && it.pin.length == 4 && it.pin.all(Char::isDigit) }
+    private val initialInstalledVirtualApps = localVirtualAppStore?.loadApps().orEmpty()
 
     private val _uiState = MutableStateFlow(
         PhoneUiState(
@@ -89,6 +154,7 @@ class PhoneViewModel(
             appVersionLabel = "v$installedVersionName (build $installedVersionCode)",
             vaultPin = initialPinConfig?.pin.orEmpty(),
             isPinConfigured = initialPinConfig != null,
+            installedVirtualApps = initialInstalledVirtualApps,
         ),
     )
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
@@ -506,6 +572,7 @@ class PhoneViewModel(
                 webLaunchUrl = if (appId == PhoneAppId.WEB_APP) com.example.ui.web.WebAppUiState.HOME_URL else state.webLaunchUrl,
                 webLaunchTitle = if (appId == PhoneAppId.WEB_APP) "OMISSI Web" else state.webLaunchTitle,
                 webPortalMode = if (appId == PhoneAppId.WEB_APP) false else state.webPortalMode,
+                activeVirtualApp = if (appId == PhoneAppId.WEB_APP) null else state.activeVirtualApp,
             )
         }
     }
@@ -521,8 +588,99 @@ class PhoneViewModel(
                 webLaunchUrl = provider.url,
                 webLaunchTitle = provider.name,
                 webPortalMode = true,
+                activeVirtualApp = null,
             )
         }
+    }
+
+    fun installVirtualApp(catalogApp: StoreCatalogApp) {
+        val normalizedUrl = normalizeVirtualAppUrl(catalogApp.url) ?: return
+        val newApp = VirtualInstalledApp(
+            id = catalogApp.id,
+            name = catalogApp.name,
+            url = normalizedUrl,
+            category = catalogApp.category,
+            accentColorArgb = catalogApp.accentColorArgb,
+            iconLetter = catalogApp.iconLetter,
+        )
+        persistVirtualAppInstall(newApp)
+    }
+
+    fun installCustomVirtualApp(name: String, rawUrl: String, category: String = "Web"): Boolean {
+        val cleanName = name.trim().take(28)
+        val normalizedUrl = normalizeVirtualAppUrl(rawUrl) ?: return false
+        if (cleanName.isEmpty()) return false
+        val id = "vapp_${normalizedUrl.lowercase(Locale.ROOT).hashCode().toUInt()}"
+        val letter = cleanName.take(2).uppercase(Locale.ROOT)
+        val palette = listOf(0xFF2563EB, 0xFF10B981, 0xFFF59E0B, 0xFF8B5CF6, 0xFFEC4899, 0xFF0EA5E9)
+        val color = palette[kotlin.math.abs(cleanName.hashCode()) % palette.size]
+        val newApp = VirtualInstalledApp(
+            id = id,
+            name = cleanName,
+            url = normalizedUrl,
+            category = category.trim().ifBlank { "Web" },
+            accentColorArgb = color,
+            iconLetter = letter,
+        )
+        persistVirtualAppInstall(newApp)
+        return true
+    }
+
+    private fun persistVirtualAppInstall(app: VirtualInstalledApp) {
+        var nextApps: List<VirtualInstalledApp> = emptyList()
+        _uiState.update { state ->
+            val filtered = state.installedVirtualApps.filterNot {
+                it.id == app.id || it.url.equals(app.url, ignoreCase = true)
+            }
+            nextApps = listOf(app) + filtered
+            state.copy(
+                installedVirtualApps = nextApps,
+                virtualStatusMessage = "${app.name} installée dans votre téléphone virtuel OMISSI.",
+            )
+        }
+        localVirtualAppStore?.saveApps(nextApps)
+    }
+
+    fun uninstallVirtualApp(appId: String) {
+        var removedName: String? = null
+        var nextApps: List<VirtualInstalledApp> = emptyList()
+        _uiState.update { state ->
+            removedName = state.installedVirtualApps.find { it.id == appId }?.name
+            nextApps = state.installedVirtualApps.filterNot { it.id == appId }
+            state.copy(
+                installedVirtualApps = nextApps,
+                activeVirtualApp = if (state.activeVirtualApp?.id == appId) null else state.activeVirtualApp,
+                virtualStatusMessage = removedName?.let { "$it désinstallée d'OMISSI." },
+            )
+        }
+        localVirtualAppStore?.saveApps(nextApps)
+    }
+
+    fun openVirtualApp(app: VirtualInstalledApp) {
+        _uiState.update { state ->
+            val updatedRecents = (listOf(PhoneAppId.WEB_APP) + state.recentApps.filterNot { it == PhoneAppId.WEB_APP }).take(6)
+            state.copy(
+                activeApp = PhoneAppId.WEB_APP,
+                recentApps = updatedRecents,
+                showRecents = false,
+                isQuickSettingsOpen = false,
+                webLaunchUrl = app.url,
+                webLaunchTitle = app.name,
+                webPortalMode = true,
+                activeVirtualApp = app,
+            )
+        }
+    }
+
+    private fun normalizeVirtualAppUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val withScheme = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+            else -> "https://$trimmed"
+        }
+        return if (withScheme.contains('.') && !withScheme.contains(' ')) withScheme else null
     }
 
     fun toggleCloudProvider(providerId: String) {
@@ -787,7 +945,8 @@ class PhoneViewModel(
 
     fun openChatWithContact(contact: ContactPerson) {
         val existing = _uiState.value.messageThreads.find {
-            it.contactName.equals(contact.name, ignoreCase = true)
+            it.contactName.equals(contact.name, ignoreCase = true) ||
+                (!it.phoneNumber.isNullOrBlank() && it.phoneNumber == contact.phone)
         }
         if (existing != null) {
             openThread(existing.id)
@@ -800,6 +959,7 @@ class PhoneViewModel(
                 avatarColor = contact.color,
                 lastTime = _uiState.value.currentTimeText,
                 unreadCount = 0,
+                phoneNumber = contact.phone,
                 messages = listOf(
                     ChatMessage("init_$newId", "Bonjour ${contact.name} !", _uiState.value.currentTimeText, true),
                 ),
@@ -814,22 +974,95 @@ class PhoneViewModel(
         }
     }
 
+    fun openNewChatThread(contactName: String, phoneNumber: String?): String? {
+        val cleanName = contactName.trim()
+        val cleanPhone = phoneNumber?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanName.isEmpty() && cleanPhone == null) return null
+        val displayName = cleanName.ifBlank { cleanPhone.orEmpty() }
+        val existing = _uiState.value.messageThreads.find {
+            it.contactName.equals(displayName, ignoreCase = true) ||
+                (cleanPhone != null && it.phoneNumber == cleanPhone)
+        }
+        if (existing != null) {
+            openThread(existing.id)
+            return existing.id
+        }
+        val newId = "t_${System.currentTimeMillis()}"
+        val initials = displayName.split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercaseChar().toString() }
+            .ifBlank { "OM" }
+        val palette = listOf(Color(0xFF2563EB), Color(0xFF10B981), Color(0xFFD97706), Color(0xFFDB2777), Color(0xFF8B5CF6))
+        val newThread = MessageThread(
+            id = newId,
+            contactName = displayName,
+            avatarInitials = initials,
+            avatarColor = palette[kotlin.math.abs(displayName.hashCode()) % palette.size],
+            lastTime = _uiState.value.currentTimeText,
+            unreadCount = 0,
+            phoneNumber = cleanPhone,
+            messages = emptyList(),
+        )
+        _uiState.update { state ->
+            state.copy(
+                activeApp = PhoneAppId.MESSAGES,
+                activeThreadId = newId,
+                messageThreads = listOf(newThread) + state.messageThreads,
+            )
+        }
+        return newId
+    }
+
+    fun importContactPerson(name: String, phone: String, role: String = "Téléphone"): ContactPerson? {
+        val cleanPhone = phone.trim()
+        val cleanName = name.trim().ifBlank { cleanPhone }
+        if (cleanName.isBlank()) return null
+        val existing = _uiState.value.contacts.find {
+            it.phone == cleanPhone || it.name.equals(cleanName, ignoreCase = true)
+        }
+        if (existing != null) return existing
+        val initials = cleanName.split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercaseChar().toString() }
+            .ifBlank { "CT" }
+        val palette = listOf(Color(0xFF2563EB), Color(0xFF10B981), Color(0xFFF59E0B), Color(0xFFDB2777), Color(0xFF06B6D4))
+        val person = ContactPerson(
+            id = "ct_${System.currentTimeMillis()}",
+            name = cleanName,
+            role = role,
+            phone = cleanPhone.ifBlank { "Numéro non renseigné" },
+            initials = initials,
+            color = palette[kotlin.math.abs(cleanName.hashCode()) % palette.size],
+        )
+        _uiState.update { state ->
+            state.copy(
+                contacts = listOf(person) + state.contacts,
+                virtualStatusMessage = "Contact $cleanName importé dans OMISSI.",
+            )
+        }
+        return person
+    }
+
     fun closeThread() {
         _uiState.update { it.copy(activeThreadId = null) }
     }
 
-    fun sendMessage(threadId: String, text: String) {
+    fun sendMessage(threadId: String, text: String, attachment: VirtualAttachment? = null) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty() && attachment == null) return
         val time = _uiState.value.currentTimeText
+        val msgText = if (trimmed.isNotEmpty()) trimmed else "Fichier partagé : ${attachment?.name.orEmpty()}"
         _uiState.update { state ->
             val updatedThreads = state.messageThreads.map { thread ->
                 if (thread.id == threadId) {
                     val newMsg = ChatMessage(
                         id = "msg_${System.currentTimeMillis()}",
-                        text = trimmed,
+                        text = msgText,
                         time = time,
                         isFromMe = true,
+                        attachment = attachment,
                     )
                     thread.copy(
                         lastTime = time,
@@ -840,6 +1073,221 @@ class PhoneViewModel(
                 }
             }
             state.copy(messageThreads = updatedThreads)
+        }
+    }
+
+    fun shareVirtualFileToThread(
+        threadId: String,
+        file: FileEntry,
+        noteText: String = "",
+        openAfterSend: Boolean = false,
+    ) {
+        val attachment = VirtualAttachment(
+            fileId = file.id,
+            name = file.name,
+            category = file.category,
+            sizeLabel = file.sizeLabel,
+            mimeType = file.mimeType,
+            localPath = file.localPath,
+        )
+        sendMessage(threadId, noteText, attachment)
+        val recipientName = _uiState.value.messageThreads.find { it.id == threadId }?.contactName ?: "Messages"
+        _uiState.update { state ->
+            state.copy(
+                activeApp = if (openAfterSend) PhoneAppId.MESSAGES else state.activeApp,
+                activeThreadId = if (openAfterSend) threadId else state.activeThreadId,
+                virtualStatusMessage = "${file.name} envoyé dans OMISSI à $recipientName.",
+            )
+        }
+    }
+
+    fun shareVirtualFileToVault(file: FileEntry) {
+        val secretInfo = buildString {
+            append("Fichier : ${file.name} (${file.category} • ${file.sizeLabel})")
+            if (!file.localPath.isNullOrBlank()) {
+                append(" • Chemin OMISSI : ${file.localPath}")
+            }
+        }
+        addVaultSecret(
+            title = "Fichier • ${file.name}",
+            category = "Fichier virtuel",
+            secretValue = secretInfo,
+        )
+        _uiState.update {
+            it.copy(virtualStatusMessage = "${file.name} sauvegardé dans le Coffre-fort OMISSI.")
+        }
+    }
+
+    fun openAttachmentInOmissi(attachment: VirtualAttachment) {
+        when (attachment.category) {
+            "Images" -> {
+                val matchingPhoto = _uiState.value.galleryPhotos.find {
+                    it.id == attachment.fileId || (!attachment.localPath.isNullOrBlank() && it.localPath == attachment.localPath)
+                }
+                if (matchingPhoto != null) {
+                    _uiState.update {
+                        it.copy(activeApp = PhoneAppId.GALLERY, selectedPhotoId = matchingPhoto.id)
+                    }
+                    return
+                }
+            }
+            "Audio" -> {
+                _uiState.update { it.copy(activeApp = PhoneAppId.RECORDER) }
+                return
+            }
+        }
+        _uiState.update { it.copy(activeApp = PhoneAppId.FILES) }
+    }
+
+    fun clearLastShareCode() {
+        _uiState.update { it.copy(lastCreatedShareCode = null) }
+    }
+
+    fun createCloudShareCode(file: FileEntry) {
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (repo == null || uid == null) {
+            _uiState.update {
+                it.copy(virtualStatusMessage = "Connectez votre compte Google pour générer un code OMISSI Cloud.")
+            }
+            return
+        }
+        val bridge = hardwareBridge
+        _uiState.update { it.copy(isSharingBusy = true, lastCreatedShareCode = null) }
+        viewModelScope.launch {
+            val payloadResult = withContext(ioDispatcher) {
+                val localPath = file.localPath
+                if (localPath != null && bridge != null) {
+                    bridge.prepareBytesForCloudDrop(localPath, file.mimeType).map { (bytes, resolvedMime) ->
+                        Triple(bytes, resolvedMime, file.name)
+                    }
+                } else {
+                    val summary = "OMISSI Fichier Virtuel: ${file.name} (${file.category}, ${file.sizeLabel})".toByteArray(Charsets.UTF_8)
+                    Result.success(Triple(summary, "text/plain", "${file.name}.txt"))
+                }
+            }
+
+            payloadResult.onSuccess { (bytes, resolvedMime, sendName) ->
+                val encoded = withContext(ioDispatcher) { OmissiBase64.encode(bytes) }
+                val senderName = currentUserDisplayName?.takeIf { it.isNotBlank() }
+                    ?: currentUserEmail?.substringBefore('@')
+                    ?: "Utilisateur OMISSI"
+                val res = repo.publishSharedDrop(
+                    userId = uid,
+                    senderName = senderName,
+                    fileName = sendName,
+                    mimeType = resolvedMime,
+                    category = file.category,
+                    sizeBytes = bytes.size.toLong(),
+                    payloadBase64 = encoded,
+                )
+                res.onSuccess { code ->
+                    _uiState.update {
+                        it.copy(
+                            isSharingBusy = false,
+                            lastCreatedShareCode = code,
+                            virtualStatusMessage = "Code OMISSI prêt : $code (${formatBytesFr(bytes.size.toLong())})",
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSharingBusy = false,
+                            virtualStatusMessage = err.localizedMessage ?: "Échec d'envoi OMISSI Cloud",
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSharingBusy = false,
+                        virtualStatusMessage = err.localizedMessage ?: "Fichier impossible à préparer",
+                    )
+                }
+            }
+        }
+    }
+
+    fun receiveCloudShareCode(rawCode: String) {
+        val repo = cloudRepository
+        val bridge = hardwareBridge
+        val cleanCode = rawCode.trim().uppercase(Locale.US)
+        if (cleanCode.length < 6) {
+            _uiState.update { it.copy(virtualStatusMessage = "Entrez un code OMISSI valide (ex: OM4K92).") }
+            return
+        }
+        if (repo == null) {
+            _uiState.update { it.copy(virtualStatusMessage = "Connexion Cloud requise pour recevoir un fichier.") }
+            return
+        }
+        _uiState.update { it.copy(isSharingBusy = true) }
+        viewModelScope.launch {
+            val dropResult = repo.fetchSharedDrop(cleanCode)
+            dropResult.onSuccess { drop ->
+                val decodeAndSave = withContext(ioDispatcher) {
+                    runCatching {
+                        val bytes = OmissiBase64.decode(drop.payloadBase64)
+                        if (bridge != null) {
+                            bridge.saveVirtualBytes(drop.fileName, drop.mimeType, bytes).getOrThrow()
+                        } else {
+                            VirtualFileRecord(
+                                id = "drop_${System.currentTimeMillis()}",
+                                name = drop.fileName,
+                                category = drop.category.ifBlank { "Documents" },
+                                sizeBytes = bytes.size.toLong(),
+                                sizeLabel = formatBytesFr(bytes.size.toLong()),
+                                dateLabel = "À l'instant",
+                                localPath = "",
+                                mimeType = drop.mimeType,
+                            )
+                        }
+                    }
+                }
+                decodeAndSave.onSuccess { savedRec ->
+                    if (bridge != null) {
+                        refreshHardwareAndVirtualStorage()
+                    } else {
+                        val entry = FileEntry(
+                            id = savedRec.id,
+                            name = savedRec.name,
+                            category = savedRec.category,
+                            sizeLabel = savedRec.sizeLabel,
+                            dateLabel = savedRec.dateLabel,
+                            mimeType = savedRec.mimeType,
+                            sizeBytes = savedRec.sizeBytes,
+                        )
+                        _uiState.update { it.copy(files = listOf(entry) + it.files) }
+                    }
+                    val cloudEntry = FileEntry(
+                        id = savedRec.id,
+                        name = savedRec.name,
+                        category = savedRec.category,
+                        sizeLabel = savedRec.sizeLabel,
+                        dateLabel = savedRec.dateLabel,
+                    )
+                    launchCloudWrite { r, u -> r.addFile(u, cloudEntry) }
+                    _uiState.update {
+                        it.copy(
+                            isSharingBusy = false,
+                            virtualStatusMessage = "Reçu de ${drop.senderName} : ${savedRec.name} (${savedRec.sizeLabel}) dans OMISSI !",
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSharingBusy = false,
+                            virtualStatusMessage = err.localizedMessage ?: "Fichier reçu corrompu",
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSharingBusy = false,
+                        virtualStatusMessage = err.localizedMessage ?: "Code OMISSI introuvable",
+                    )
+                }
+            }
         }
     }
 
@@ -992,6 +1440,13 @@ class PhoneViewModel(
     fun backspaceDialDigit() {
         _uiState.update { state ->
             state.copy(dialerInput = state.dialerInput.dropLast(1))
+        }
+    }
+
+    fun setDialNumber(number: String) {
+        val clean = number.trim().take(24)
+        _uiState.update { state ->
+            state.copy(dialerInput = clean)
         }
     }
 

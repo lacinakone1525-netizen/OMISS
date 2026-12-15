@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -86,7 +87,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.device.formatBytesFr
 import com.example.device.openVirtualFileExternally
-import com.example.device.shareVirtualFileExternally
 
 @Composable
 fun MusicAppScreen(
@@ -289,11 +289,19 @@ fun FilesAppScreen(
     onOpenCamera: () -> Unit = {},
     onOpenRecorder: () -> Unit = {},
     onOpenCloudExtensions: () -> Unit = {},
+    onShareToThread: (String, FileEntry, String) -> Unit = { _, _, _ -> },
+    onShareToNewRecipient: (String, String, FileEntry, String) -> Unit = { _, _, _, _ -> },
+    onShareToVault: (FileEntry) -> Unit = {},
+    onCreateCloudShareCode: (FileEntry) -> Unit = {},
+    onReceiveCloudCode: (String) -> Unit = {},
+    onClearShareCode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf("Tout") }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showReceiveDialog by remember { mutableStateOf(false) }
+    var shareTargetFile by remember { mutableStateOf<FileEntry?>(null) }
     var fileNameDraft by remember { mutableStateOf("") }
     var fileCategoryDraft by remember { mutableStateOf("Documents") }
 
@@ -402,8 +410,8 @@ fun FilesAppScreen(
                                 .testTag("files_import_physical_button"),
                         ) {
                             Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Importer fichier", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.size(4.dp))
+                            Text("Fichier", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = {
@@ -417,8 +425,19 @@ fun FilesAppScreen(
                                 .testTag("files_import_photos_button"),
                         ) {
                             Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Photos tél.", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.size(4.dp))
+                            Text("Photos", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FilledTonalButton(
+                            onClick = { showReceiveDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("files_receive_code_button"),
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("Recevoir", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -602,12 +621,16 @@ fun FilesAppScreen(
                                     ) {
                                         Icon(Icons.Rounded.FileOpen, contentDescription = "Ouvrir ${file.name}")
                                     }
-                                    IconButton(
-                                        onClick = { shareVirtualFileExternally(context, localPath, file.name, file.mimeType) },
-                                        modifier = Modifier.minimumInteractiveComponentSize(),
-                                    ) {
-                                        Icon(Icons.Rounded.Share, contentDescription = "Partager ${file.name}")
-                                    }
+                                }
+                                IconButton(
+                                    onClick = { shareTargetFile = file },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("file_share_${file.id}"),
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = "Partager dans OMISSI ${file.name}")
+                                }
+                                if (localPath != null) {
                                     IconButton(
                                         onClick = {
                                             pendingExportRecord = file
@@ -685,6 +708,29 @@ fun FilesAppScreen(
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) { Text("Annuler") }
             },
+        )
+    }
+
+    val pendingShare = shareTargetFile
+    if (pendingShare != null) {
+        VirtualShareDialog(
+            file = pendingShare,
+            uiState = uiState,
+            onDismiss = { shareTargetFile = null },
+            onShareToThread = onShareToThread,
+            onShareToNewRecipient = onShareToNewRecipient,
+            onShareToVault = onShareToVault,
+            onCreateCloudCode = onCreateCloudShareCode,
+            onOpenCloudExtensions = onOpenCloudExtensions,
+            onClearShareCode = onClearShareCode,
+        )
+    }
+
+    if (showReceiveDialog) {
+        ReceiveShareCodeDialog(
+            uiState = uiState,
+            onDismiss = { showReceiveDialog = false },
+            onReceiveCode = onReceiveCloudCode,
         )
     }
 }

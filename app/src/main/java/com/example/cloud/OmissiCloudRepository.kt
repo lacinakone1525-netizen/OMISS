@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import java.security.SecureRandom
+import java.util.Locale
 
 class OmissiCloudSyncException(
     message: String,
@@ -501,7 +503,78 @@ class OmissiCloudRepository(
         "updatedAt" to FieldValue.serverTimestamp(),
     )
 
+    override suspend fun publishSharedDrop(
+        userId: String,
+        senderName: String,
+        fileName: String,
+        mimeType: String,
+        category: String,
+        sizeBytes: Long,
+        payloadBase64: String,
+    ): Result<String> {
+        val code = generateDropCode()
+        val path = "sharedDrops/$code"
+        return try {
+            val uid = requireUserId(userId)
+            val safeCategory = if (category in ALLOWED_DROP_CATEGORIES) category else "Documents"
+            val payload = mapOf(
+                "shareCode" to code,
+                "senderUid" to uid,
+                "senderName" to senderName.trim().ifBlank { "Utilisateur OMISSI" }.take(100),
+                "fileName" to fileName.trim().ifBlank { "fichier_omissi" }.take(120),
+                "mimeType" to mimeType.trim().ifBlank { "application/octet-stream" }.take(100),
+                "category" to safeCategory,
+                "sizeBytes" to sizeBytes.coerceIn(1L, 560_000L),
+                "payloadBase64" to payloadBase64.take(760_000),
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection("sharedDrops").document(code).set(payload).await()
+            Result.success(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun fetchSharedDrop(shareCode: String): Result<OmissiSharedDropDoc> {
+        val normalized = shareCode.trim().uppercase(Locale.US)
+        val path = "sharedDrops/$normalized"
+        return try {
+            requireUserId()
+            require(DROP_CODE_REGEX.matches(normalized)) {
+                "Code OMISSI invalide (6 à 16 lettres/chiffres requis)."
+            }
+            val snapshot = db.collection("sharedDrops").document(normalized).get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalArgumentException("Aucun fichier trouvé pour le code $normalized."))
+            }
+            val doc = snapshot.toObject(
+                OmissiSharedDropDoc::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            ) ?: return Result.failure(IllegalStateException("Fichier partagé illisible."))
+            Result.success(doc)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.GET, path))
+        }
+    }
+
+    private fun generateDropCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = SecureRandom()
+        return buildString(6) {
+            append("OM")
+            repeat(4) {
+                append(alphabet[random.nextInt(alphabet.length)])
+            }
+        }
+    }
+
     private companion object {
         val DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]+$")
+        val DROP_CODE_REGEX = Regex("^[A-Z0-9]{6,16}$")
+        val ALLOWED_DROP_CATEGORIES = setOf("Images", "Audio", "Documents", "Installations")
     }
 }
