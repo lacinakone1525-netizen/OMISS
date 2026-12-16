@@ -613,7 +613,8 @@ class PhoneViewModelTest {
         kotlinx.coroutines.Dispatchers.setMain(dispatcher)
         val store = androidx.lifecycle.ViewModelStore()
         try {
-            // URL validator: rejects public http://, normalizes public domain to https://, allows local LAN http://
+            // URL validator: rejects incomplete prefix or public http://, normalizes public domain to https://, allows local LAN http://
+            assertTrue(com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("https://").isFailure)
             assertTrue(com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("http://moncloud.example.com").isFailure)
             assertEquals(
                 "https://cloud.omissi.net",

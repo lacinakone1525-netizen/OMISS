@@ -47,14 +47,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.cloud.SelfHostedUrlValidator
 
 @Composable
 fun SelfHostedConfigDialog(
@@ -64,18 +69,36 @@ fun SelfHostedConfigDialog(
     onSaveAndConnect: (url: String, token: String, enable: Boolean, clearToken: Boolean) -> Unit,
     onOpenNodeJsWizard: (() -> Unit)? = null,
 ) {
-    var urlDraft by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var urlDraft by remember(initialUrl) {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialUrl,
+                selection = TextRange(initialUrl.length),
+            ),
+        )
+    }
     var tokenDraft by remember { mutableStateOf("") }
     var clearSavedToken by remember { mutableStateOf(false) }
+    val urlFocusRequester = remember { FocusRequester() }
+
+    val trimmedUrl = urlDraft.text.trim()
+    val isIncompletePrefix = trimmedUrl.equals("https://", ignoreCase = true) ||
+        trimmedUrl.equals("http://", ignoreCase = true)
+    val validationResult = remember(trimmedUrl) {
+        SelfHostedUrlValidator.normalizeAndValidate(trimmedUrl)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Dns, contentDescription = null, tint = Color(0xFF38BDF8)) },
         title = { Text("Mon Serveur Indépendant") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 Text(
-                    text = "Branchez votre propre serveur Node.js (VPS 1 To, PC ou Termux directement sur votre smartphone) pour remplacer Firebase.",
+                    text = "Utilisez le serveur intégré sur votre téléphone (127.0.0.1:8787) ou branchez votre propre VPS Node.js 1 To en HTTPS.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(
@@ -83,17 +106,21 @@ fun SelfHostedConfigDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
-                        selected = urlDraft.startsWith("http://127.0.0.1"),
-                        onClick = { urlDraft = "http://127.0.0.1:8787" },
-                        label = { Text("Node.js local (:8787)", fontSize = 11.sp) },
+                        selected = trimmedUrl.startsWith("http://127.0.0.1"),
+                        onClick = {
+                            val local = "http://127.0.0.1:8787"
+                            urlDraft = TextFieldValue(local, selection = TextRange(local.length))
+                        },
+                        label = { Text("Téléphone (:8787)", fontSize = 11.sp) },
                         modifier = Modifier.testTag("self_hosted_preset_local_chip"),
                     )
                     FilterChip(
-                        selected = urlDraft.startsWith("https://"),
+                        selected = trimmedUrl.startsWith("https://", ignoreCase = true),
                         onClick = {
-                            if (!urlDraft.startsWith("https://")) {
-                                urlDraft = "https://"
+                            if (!trimmedUrl.startsWith("https://", ignoreCase = true)) {
+                                urlDraft = TextFieldValue("https://", selection = TextRange(8))
                             }
+                            runCatching { urlFocusRequester.requestFocus() }
                         },
                         label = { Text("VPS HTTPS", fontSize = 11.sp) },
                         modifier = Modifier.testTag("self_hosted_preset_vps_chip"),
@@ -103,10 +130,35 @@ fun SelfHostedConfigDialog(
                     value = urlDraft,
                     onValueChange = { urlDraft = it },
                     label = { Text("Adresse du serveur (HTTPS ou local)") },
-                    placeholder = { Text("http://127.0.0.1:8787 ou https://cloud.mondomaine.com") },
+                    placeholder = { Text("monserveur.com ou http://127.0.0.1:8787") },
                     singleLine = true,
+                    isError = trimmedUrl.isNotEmpty() && !isIncompletePrefix && validationResult.isFailure,
+                    supportingText = {
+                        when {
+                            isIncompletePrefix -> Text(
+                                text = "Complétez après https:// avec votre domaine (ex : cloud.mondomaine.com) ou choisissez « Téléphone (:8787) ».",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            trimmedUrl.isEmpty() -> Text(
+                                text = "Tapez simplement votre domaine (https:// ajouté automatiquement) ou choisissez « Téléphone (:8787) ».",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            validationResult.isFailure -> Text(
+                                text = validationResult.exceptionOrNull()?.localizedMessage ?: "Adresse invalide.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            else -> Text(
+                                text = "Prêt : ${validationResult.getOrNull()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF10B981),
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(urlFocusRequester)
                         .testTag("self_hosted_url_input"),
                 )
                 OutlinedTextField(
@@ -150,7 +202,7 @@ fun SelfHostedConfigDialog(
                     }
                 }
                 Text(
-                    text = "Sécurité : HTTPS obligatoire sur Internet ; http://127.0.0.1:8787 autorisé pour votre serveur Node.js local.",
+                    text = "Sécurité : HTTPS obligatoire sur Internet ; http://127.0.0.1:8787 démarre directement le serveur local OMISSI.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -170,9 +222,9 @@ fun SelfHostedConfigDialog(
         },
         confirmButton = {
             Button(
-                enabled = urlDraft.isNotBlank(),
+                enabled = validationResult.isSuccess,
                 onClick = {
-                    onSaveAndConnect(urlDraft, tokenDraft, true, clearSavedToken)
+                    onSaveAndConnect(trimmedUrl, tokenDraft, true, clearSavedToken)
                     onDismiss()
                 },
                 modifier = Modifier.testTag("save_self_hosted_server_btn"),
@@ -375,8 +427,8 @@ http.createServer((req, res) => {
 
                 if (selectedTab == 0) {
                     Text(
-                        text = "1. Copiez la commande ci-dessous et collez-la dans Termux (ou sur votre VPS).\n" +
-                            "2. Laissez Node.js tourner puis cliquez sur « Connecter Node.js ».",
+                        text = "1. En local : cliquez directement sur « Connecter Node.js (:8787) » ci-dessous (OMISSI inclut déjà le serveur).\n" +
+                            "2. Pour 1 000 Go en HTTPS : lancez la commande sur votre VPS/PC puis exposez-le en HTTPS (Caddy, Nginx ou cloudflared tunnel --url http://127.0.0.1:8787).",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(

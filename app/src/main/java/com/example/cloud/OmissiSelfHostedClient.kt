@@ -86,10 +86,18 @@ interface SelfHostedCloudClient {
 
 object SelfHostedUrlValidator {
     fun normalizeAndValidate(rawInput: String): Result<String> = runCatching {
-        val trimmed = rawInput.trim().trimEnd('/')
-        require(trimmed.isNotEmpty()) { "Entrez l'adresse de votre serveur (ex: https://cloud.mondomaine.com)." }
-        require(!trimmed.contains(' ')) { "L'adresse du serveur ne doit pas contenir d'espaces." }
+        val rawTrimmed = rawInput.trim()
+        require(rawTrimmed.isNotEmpty()) { "Entrez l'adresse de votre serveur (ex: https://cloud.mondomaine.com)." }
+        require(!rawTrimmed.contains(' ')) { "L'adresse du serveur ne doit pas contenir d'espaces." }
 
+        val lowerRaw = rawTrimmed.lowercase(Locale.ROOT)
+        require(
+            lowerRaw !in setOf("https://", "http://", "https:/", "http:/", "https:", "http:", "https", "http"),
+        ) {
+            "Complétez l'adresse après https:// (ex : cloud.mondomaine.com)."
+        }
+
+        val trimmed = rawTrimmed.trimEnd('/')
         val candidate = when {
             trimmed.startsWith("https://", ignoreCase = true) -> trimmed
             trimmed.startsWith("http://", ignoreCase = true) -> trimmed
@@ -105,8 +113,13 @@ object SelfHostedUrlValidator {
         val host = uri.host?.lowercase(Locale.ROOT)
         require(!host.isNullOrBlank()) { "Nom de domaine ou adresse IP invalide." }
 
-        if (scheme == "http" && !isPrivateOrLoopbackHost(host)) {
-            error("Par sécurité, un serveur distant doit utiliser HTTPS (http:// réservé au réseau local ou localhost).")
+        if (!isPrivateOrLoopbackHost(host)) {
+            if (scheme == "http") {
+                error("Par sécurité, un serveur distant doit utiliser HTTPS (http:// réservé au réseau local ou localhost).")
+            }
+            require(host.contains('.') && !host.startsWith('.') && !host.endsWith('.')) {
+                "Nom de domaine incomplet (ex : monserveur.com)."
+            }
         }
 
         val cleanPath = uri.rawPath?.trimEnd('/').orEmpty()
