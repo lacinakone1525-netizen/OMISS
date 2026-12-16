@@ -173,6 +173,7 @@ fun PhoneAppPane(
             onToggleAutoRotate = viewModel::toggleAutoRotate,
             onTogglePowerSaving = viewModel::togglePowerSaving,
             onSelectGalaxyMode = viewModel::setGalaxyMode,
+            onOpenPersonalCloud = { viewModel.openApp(PhoneAppId.CLOUD) },
             modifier = modifier,
         )
 
@@ -217,6 +218,7 @@ fun PhoneAppPane(
             onOpenVoiceStudio = { viewModel.openApp(PhoneAppId.RECORDER) },
             onOpenMemory = { viewModel.openApp(PhoneAppId.MEMORY) },
             onCheckUpdates = { viewModel.checkForAppUpdates(silent = false) },
+            onOpenPersonalCloud = { viewModel.openApp(PhoneAppId.CLOUD) },
             modifier = modifier,
         )
 

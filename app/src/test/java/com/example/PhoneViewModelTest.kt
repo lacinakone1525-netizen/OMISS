@@ -623,6 +623,14 @@ class PhoneViewModelTest {
                 "http://192.168.1.42:3000",
                 com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("192.168.1.42:3000/").getOrThrow(),
             )
+            assertEquals(
+                "http://127.0.0.1:8787",
+                com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("127.0.0.1:8787/").getOrThrow(),
+            )
+            assertEquals(
+                "http://localhost:8787",
+                com.example.cloud.SelfHostedUrlValidator.normalizeAndValidate("http://localhost:8787").getOrThrow(),
+            )
 
             val fakeRepo = FakeCloudSync()
             val fakeBridge = FakeHardwareBridge()

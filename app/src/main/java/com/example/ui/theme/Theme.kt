@@ -25,6 +25,10 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = OneUiDarkCard,
     onSurfaceVariant = Color(0xFFBAC5DB),
     outline = OneUiDarkOutline,
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF451218),
+    onErrorContainer = Color(0xFFFECACA),
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -41,6 +45,10 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = OneUiLightCard,
     onSurfaceVariant = MutedPlum,
     outline = OneUiLightOutline,
+    error = Color(0xFFDC2626),
+    onError = Color.White,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D),
 )
 
 @Composable

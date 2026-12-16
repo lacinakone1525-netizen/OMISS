@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,17 +22,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +62,7 @@ fun SelfHostedConfigDialog(
     hasSavedToken: Boolean,
     onDismiss: () -> Unit,
     onSaveAndConnect: (url: String, token: String, enable: Boolean, clearToken: Boolean) -> Unit,
+    onOpenNodeJsWizard: (() -> Unit)? = null,
 ) {
     var urlDraft by remember(initialUrl) { mutableStateOf(initialUrl) }
     var tokenDraft by remember { mutableStateOf("") }
@@ -63,14 +75,35 @@ fun SelfHostedConfigDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Branchez votre propre serveur VPS, PC ou NAS pour remplacer Firebase et gérer votre propre capacité (1 To+).",
+                    text = "Branchez votre propre serveur Node.js (VPS 1 To, PC ou Termux directement sur votre smartphone) pour remplacer Firebase.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = urlDraft.startsWith("http://127.0.0.1"),
+                        onClick = { urlDraft = "http://127.0.0.1:8787" },
+                        label = { Text("Node.js local (:8787)", fontSize = 11.sp) },
+                        modifier = Modifier.testTag("self_hosted_preset_local_chip"),
+                    )
+                    FilterChip(
+                        selected = urlDraft.startsWith("https://"),
+                        onClick = {
+                            if (!urlDraft.startsWith("https://")) {
+                                urlDraft = "https://"
+                            }
+                        },
+                        label = { Text("VPS HTTPS", fontSize = 11.sp) },
+                        modifier = Modifier.testTag("self_hosted_preset_vps_chip"),
+                    )
+                }
                 OutlinedTextField(
                     value = urlDraft,
                     onValueChange = { urlDraft = it },
-                    label = { Text("Adresse HTTPS du serveur") },
-                    placeholder = { Text("https://cloud.mondomaine.com") },
+                    label = { Text("Adresse du serveur (HTTPS ou local)") },
+                    placeholder = { Text("http://127.0.0.1:8787 ou https://cloud.mondomaine.com") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -117,10 +150,22 @@ fun SelfHostedConfigDialog(
                     }
                 }
                 Text(
-                    text = "Sécurité : HTTPS obligatoire pour tout serveur public (http:// autorisé uniquement en réseau local).",
+                    text = "Sécurité : HTTPS obligatoire sur Internet ; http://127.0.0.1:8787 autorisé pour votre serveur Node.js local.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (onOpenNodeJsWizard != null) {
+                    OutlinedButton(
+                        onClick = onOpenNodeJsWizard,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("self_hosted_open_nodejs_wizard_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Créer un serveur Node.js (Termux / VPS)")
+                    }
+                }
             }
         },
         confirmButton = {
@@ -141,18 +186,130 @@ fun SelfHostedConfigDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelfHostedApiGuideDialog(
     onDismiss: () -> Unit,
+    onQuickConnectNodeJs: (url: String, token: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var customToken by remember { mutableStateOf("") }
+
+    val nodeScriptText = remember {
+        """
+// OMISSI Serveur Node.js Independant (0 dependance externe)
+// Lancement : node server.js
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+const PORT = process.env.PORT || 8787;
+const TOKEN = process.env.OMISSI_TOKEN || "";
+const DATA_DIR = path.join(__dirname, "omissi_storage");
+const DB_FILE = path.join(DATA_DIR, "index.json");
+const TOTAL_CAP = 1000 * 1024 * 1024 * 1024; // 1000 Go
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function loadIndex() {
+  try { return JSON.parse(fs.readFileSync(DB_FILE, "utf8")); }
+  catch { return []; }
+}
+function saveIndex(list) {
+  fs.writeFileSync(DB_FILE, JSON.stringify(list, null, 2));
+}
+function sendJson(res, code, obj) {
+  res.writeHead(code, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-File-Name, X-File-Category"
+  });
+  res.end(JSON.stringify(obj));
+}
+
+http.createServer((req, res) => {
+  if (req.method === "OPTIONS") return sendJson(res, 204, {});
+  const url = req.url.split("?")[0];
+  if (req.method === "GET" && url === "/") {
+    const files = loadIndex();
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end(
+      "<h1>Serveur OMISSI Node.js actif</h1><p>" + files.length +
+      " fichier(s) stocke(s) — Concu par KONE LACINA</p>"
+    );
+  }
+  if (TOKEN && req.headers.authorization !== "Bearer " + TOKEN) {
+    return sendJson(res, 401, { error: "Token invalide" });
+  }
+  if (req.method === "GET" && url === "/health") {
+    const files = loadIndex();
+    const usedBytes = files.reduce((s, f) => s + (f.sizeBytes || 0), 0);
+    return sendJson(res, 200, {
+      serverName: "Mon Serveur Node.js OMISSI",
+      usedBytes,
+      totalBytes: TOTAL_CAP
+    });
+  }
+  if (req.method === "GET" && url === "/files") {
+    return sendJson(res, 200, { files: loadIndex() });
+  }
+  if (req.method === "POST" && url === "/files") {
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", () => {
+      const buf = Buffer.concat(chunks);
+      const id = crypto.randomUUID();
+      const name = decodeURIComponent(req.headers["x-file-name"] || ("fichier_" + id));
+      const category = decodeURIComponent(req.headers["x-file-category"] || "Documents");
+      const mimeType = req.headers["content-type"] || "application/octet-stream";
+      fs.writeFileSync(path.join(DATA_DIR, id), buf);
+      const item = {
+        id, name, mimeType, category,
+        sizeBytes: buf.length,
+        dateLabel: new Date().toLocaleDateString("fr-FR")
+      };
+      const files = [item, ...loadIndex()];
+      saveIndex(files);
+      sendJson(res, 201, item);
+    });
+    return;
+  }
+  if (url.startsWith("/files/")) {
+    const id = decodeURIComponent(url.slice(7));
+    const filePath = path.join(DATA_DIR, path.basename(id));
+    if (req.method === "GET" && fs.existsSync(filePath)) {
+      res.writeHead(200, { "Content-Type": "application/octet-stream" });
+      return fs.createReadStream(filePath).pipe(res);
+    }
+    if (req.method === "DELETE") {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      saveIndex(loadIndex().filter(f => f.id !== id));
+      return sendJson(res, 200, { ok: true });
+    }
+    return sendJson(res, 404, { error: "Introuvable" });
+  }
+  sendJson(res, 404, { error: "Route inconnue" });
+}).listen(PORT, "0.0.0.0", () => {
+  console.log("OMISSI Node.js pret sur http://127.0.0.1:" + PORT);
+});
+        """.trimIndent()
+    }
+
+    val termuxOneLiner = remember(customToken, nodeScriptText) {
+        val tokenEnv = if (customToken.isNotBlank()) "OMISSI_TOKEN='${customToken.trim()}' " else ""
+        "pkg update -y && pkg install -y nodejs && mkdir -p ~/omissi-server && " +
+            "cat << 'OMISSIEOF' > ~/omissi-server/server.js\n$nodeScriptText\nOMISSIEOF\n" +
+            "${tokenEnv}node ~/omissi-server/server.js"
+    }
+
     val apiSpecText = remember {
         """
 # 5 routes HTTP attendues par OMISSI (Node.js / Python / Go)
 # En-tête optionnel : Authorization: Bearer VOTRE_JETON
 
 1. GET /health
-   -> { "serverName": "Mon Cloud 1 To", "usedBytes": 0, "totalBytes": 1073741824000 }
+   -> { "serverName": "Mon Serveur Node.js OMISSI", "usedBytes": 0, "totalBytes": 1073741824000 }
 
 2. GET /files
    -> { "files": [ { "id": "1", "name": "doc.pdf", "mimeType": "application/pdf", "category": "Documents", "sizeBytes": 1024, "dateLabel": "Aujourd'hui" } ] }
@@ -170,53 +327,153 @@ fun SelfHostedApiGuideDialog(
         """.trimIndent()
     }
 
+    val exportJsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/javascript"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(nodeScriptText.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, "server.js enregistré sur votre téléphone !", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Impossible d'enregistrer server.js", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val activeText = when (selectedTab) {
+        0 -> termuxOneLiner
+        1 -> nodeScriptText
+        else -> apiSpecText
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Code, contentDescription = null, tint = Color(0xFF10B981)) },
-        title = { Text("Guide API — Serveur Indépendant") },
+        title = { Text("Créer mon serveur Node.js") },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Pour devenir 100 % indépendant de Firebase, votre serveur (Node.js, Python ou Go sur un VPS 1 To) doit simplement exposer ces 5 routes HTTP derrière HTTPS :",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF0B1220),
-                    border = BorderStroke(1.dp, Color(0x4438BDF8)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = apiSpecText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        color = Color(0xFFE2E8F0),
-                        modifier = Modifier.padding(12.dp),
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PrimaryTabRow(selectedTabIndex = selectedTab) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text("Termux 1-clic") },
                     )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("server.js") },
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = { Text("API") },
+                    )
+                }
+
+                if (selectedTab == 0) {
+                    Text(
+                        text = "1. Copiez la commande ci-dessous et collez-la dans Termux (ou sur votre VPS).\n" +
+                            "2. Laissez Node.js tourner puis cliquez sur « Connecter Node.js ».",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = customToken,
+                        onValueChange = { customToken = it },
+                        label = { Text("Mot de passe serveur optionnel (OMISSI_TOKEN)") },
+                        placeholder = { Text("Ex: mon_secret_2026") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = if (selectedTab == 1) {
+                            "Fichier server.js complet (port 8787, 0 dépendance). Vous pouvez l'exporter directement sur votre téléphone :"
+                        } else {
+                            "Contrat minimal des 5 routes HTTP :"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF0B1220),
+                        border = BorderStroke(1.dp, Color(0x4438BDF8)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = activeText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = Color(0xFFE2E8F0),
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("OMISSI Node.js", activeText))
+                            Toast.makeText(
+                                context,
+                                when (selectedTab) {
+                                    0 -> "Commande Termux copiée !"
+                                    1 -> "Script server.js copié !"
+                                    else -> "Spec API copiée !"
+                                },
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("nodejs_copy_btn"),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Copier", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { exportJsLauncher.launch("server.js") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("nodejs_export_file_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Exporter .js", maxLines = 1)
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("OMISSI API Serveur", apiSpecText))
-                    Toast.makeText(context, "Spécification API copiée !", Toast.LENGTH_SHORT).show()
+                    onQuickConnectNodeJs("http://127.0.0.1:8787", customToken.trim())
+                    onDismiss()
                 },
+                modifier = Modifier.testTag("nodejs_connect_local_btn"),
             ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(6.dp))
-                Text("Copier la spec")
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(4.dp))
+                Text("Connecter Node.js (:8787)")
             }
         },
         dismissButton = {

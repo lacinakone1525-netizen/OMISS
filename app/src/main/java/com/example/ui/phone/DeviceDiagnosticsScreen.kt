@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Explore
@@ -135,6 +136,7 @@ fun DeviceDiagnosticsScreen(
     onOpenVoiceStudio: () -> Unit,
     onOpenMemory: () -> Unit,
     onCheckUpdates: () -> Unit,
+    onOpenPersonalCloud: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -234,6 +236,7 @@ fun DeviceDiagnosticsScreen(
                 uiState = uiState,
                 onCheckUpdates = onCheckUpdates,
                 onOpenAppPermissions = { openAppPermissionSettings(context) },
+                onOpenPersonalCloud = onOpenPersonalCloud,
             )
         }
     }
@@ -760,6 +763,7 @@ private fun SoftwareAndArchitectureTabContent(
     uiState: PhoneUiState,
     onCheckUpdates: () -> Unit,
     onOpenAppPermissions: () -> Unit,
+    onOpenPersonalCloud: () -> Unit,
 ) {
     val context = LocalContext.current
     val tel = uiState.physicalTelemetry
@@ -846,7 +850,12 @@ private fun SoftwareAndArchitectureTabContent(
                 SpecRow("Photos, Audio & Documents", "${uiState.virtualStorageStats.totalFilesCount} fichiers (${formatBytesFr(uiState.virtualStorageStats.totalUsedBytes)})")
                 SpecRow(
                     "Compte & Sauvegarde Cloud",
-                    uiState.cloudAccountEmail ?: "Mode local chiffré sur l'appareil",
+                    when {
+                        uiState.customServerEnabled && uiState.customServerUrl.isNotBlank() ->
+                            "Serveur indépendant (${uiState.customServerUrl})"
+                        uiState.cloudAccountEmail != null -> uiState.cloudAccountEmail
+                        else -> "Mode local chiffré sur l'appareil"
+                    },
                 )
             }
         }
@@ -855,8 +864,11 @@ private fun SoftwareAndArchitectureTabContent(
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.42f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("diag_exclusions_card"),
@@ -877,6 +889,7 @@ private fun SoftwareAndArchitectureTabContent(
                         Text(
                             text = "Ce qu'un smartphone ne contient pas",
                             style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                     Text(
@@ -887,6 +900,22 @@ private fun SoftwareAndArchitectureTabContent(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        text = "Pour vendre du stockage (1 000 Go) ou héberger plusieurs clients, le smartphone reste votre poste de pilotage : les données des usagers doivent être stockées dans « Mon Cloud » (Firebase ou votre Serveur Indépendant).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    FilledTonalButton(
+                        onClick = onOpenPersonalCloud,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("diag_open_personal_cloud_button"),
+                    ) {
+                        Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("Ouvrir Mon Serveur Indépendant →")
+                    }
                 }
             }
         }
@@ -944,7 +973,7 @@ private fun SectionHeroCard(
 private fun SpecRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Text(

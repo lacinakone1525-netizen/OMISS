@@ -309,6 +309,186 @@ fun PersonalCloudScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Sélecteur direct de source : Mon Serveur Indépendant vs Firebase
+            item(key = "personal_cloud_backend_switcher") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSelfHostedMode) Color(0xFF10B981) else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                if (uiState.customServerUrl.isBlank()) {
+                                    showServerConfigDialog = true
+                                } else if (!isSelfHostedMode) {
+                                    onToggleSelfHostedServer(true)
+                                }
+                            }
+                            .minimumInteractiveComponentSize()
+                            .testTag("personal_cloud_mode_self_hosted_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Dns,
+                                contentDescription = null,
+                                tint = if (isSelfHostedMode) Color(0xFF042116) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                text = "Mon Propre Serveur",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelfHostedMode) Color(0xFF042116) else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (!isSelfHostedMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                if (isSelfHostedMode) {
+                                    onToggleSelfHostedServer(false)
+                                }
+                            }
+                            .minimumInteractiveComponentSize()
+                            .testTag("personal_cloud_mode_firebase_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                tint = if (!isSelfHostedMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                text = "Cloud Firebase",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (!isSelfHostedMode) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Serveur Indépendant (Mon propre VPS / PC / Termux) Card — visible dès l'ouverture sans défilement
+            item(key = "personal_cloud_self_hosted_card") {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelfHostedMode) Color(0x8810B981) else Color(0x3338BDF8),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("personal_cloud_self_hosted_card"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Dns,
+                                    contentDescription = null,
+                                    tint = if (isSelfHostedMode) Color(0xFF10B981) else Color(0xFF38BDF8),
+                                )
+                                Column {
+                                    Text(
+                                        text = "Serveur Indépendant (VPS / Termux)",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                    Text(
+                                        text = if (uiState.customServerUrl.isNotBlank()) {
+                                            uiState.customServerUrl
+                                        } else {
+                                            "Non configuré — branchez votre serveur 1 To+"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = isSelfHostedMode,
+                                onCheckedChange = { enable ->
+                                    if (enable && uiState.customServerUrl.isBlank()) {
+                                        showServerConfigDialog = true
+                                    } else {
+                                        onToggleSelfHostedServer(enable)
+                                    }
+                                },
+                                modifier = Modifier.testTag("personal_cloud_self_hosted_switch"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { showServerConfigDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("personal_cloud_config_server_btn"),
+                            ) {
+                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(
+                                    text = if (uiState.customServerUrl.isBlank()) "Connecter serveur" else "Modifier URL",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showApiGuideDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("personal_cloud_api_guide_btn"),
+                            ) {
+                                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Créer Node.js", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Hero Storage Card
             item(key = "personal_cloud_hero") {
                 Surface(
@@ -505,107 +685,6 @@ fun PersonalCloudScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                    }
-                }
-            }
-
-            // Serveur Indépendant (Mon propre VPS / PC) Card
-            item(key = "personal_cloud_self_hosted_card") {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSelfHostedMode) Color(0x8810B981) else Color(0x3338BDF8),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("personal_cloud_self_hosted_card"),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Dns,
-                                    contentDescription = null,
-                                    tint = if (isSelfHostedMode) Color(0xFF10B981) else Color(0xFF38BDF8),
-                                )
-                                Column {
-                                    Text(
-                                        text = "Serveur Indépendant (Mon VPS / PC)",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    )
-                                    Text(
-                                        text = if (uiState.customServerUrl.isNotBlank()) {
-                                            uiState.customServerUrl
-                                        } else {
-                                            "Non configuré — utilisez votre propre serveur 1 To+"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            Switch(
-                                checked = isSelfHostedMode,
-                                onCheckedChange = { enable ->
-                                    if (enable && uiState.customServerUrl.isBlank()) {
-                                        showServerConfigDialog = true
-                                    } else {
-                                        onToggleSelfHostedServer(enable)
-                                    }
-                                },
-                                modifier = Modifier.testTag("personal_cloud_self_hosted_switch"),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = { showServerConfigDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("personal_cloud_config_server_btn"),
-                            ) {
-                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(
-                                    text = if (uiState.customServerUrl.isBlank()) "Connecter serveur" else "Modifier URL",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { showApiGuideDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("personal_cloud_api_guide_btn"),
-                            ) {
-                                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text("Guide API (5 routes)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
                         }
                     }
                 }
@@ -855,12 +934,19 @@ fun PersonalCloudScreen(
             hasSavedToken = uiState.customServerHasToken,
             onDismiss = { showServerConfigDialog = false },
             onSaveAndConnect = onConfigureSelfHostedServer,
+            onOpenNodeJsWizard = {
+                showServerConfigDialog = false
+                showApiGuideDialog = true
+            },
         )
     }
 
     if (showApiGuideDialog) {
         SelfHostedApiGuideDialog(
             onDismiss = { showApiGuideDialog = false },
+            onQuickConnectNodeJs = { url, token ->
+                onConfigureSelfHostedServer(url, token, true, false)
+            },
         )
     }
 }

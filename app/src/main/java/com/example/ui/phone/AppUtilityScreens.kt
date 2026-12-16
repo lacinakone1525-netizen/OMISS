@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -116,6 +117,7 @@ fun SettingsAppScreen(
     onToggleAutoRotate: () -> Unit = {},
     onTogglePowerSaving: () -> Unit = {},
     onSelectGalaxyMode: (GalaxyMode) -> Unit = {},
+    onOpenPersonalCloud: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -412,6 +414,48 @@ fun SettingsAppScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                ),
+                modifier = Modifier.clickable(onClick = onOpenPersonalCloud),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Dns,
+                        contentDescription = null,
+                        tint = if (uiState.customServerEnabled) Color(0xFF10B981) else MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Mon Serveur Indépendant & Cloud", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (uiState.customServerEnabled && uiState.customServerUrl.isNotBlank()) {
+                                "Actif • ${uiState.customServerUrl}"
+                            } else {
+                                "Configurer votre propre serveur 1 To+ ou Firebase"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenPersonalCloud,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_open_personal_cloud_button"),
+                    ) {
+                        Text("Ouvrir")
                     }
                 }
             }
