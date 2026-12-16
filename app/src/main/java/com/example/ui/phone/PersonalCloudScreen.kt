@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,6 +149,17 @@ fun PersonalCloudScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        val isLightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+        val statusBadgeTint = when {
+            isSelfHostedMode && uiState.customServerConnected ->
+                if (isLightSurface) Color(0xFF047857) else Color(0xFF34D399)
+            isSelfHostedMode ->
+                if (isLightSurface) Color(0xFF92400E) else Color(0xFFFDE68A)
+            uiState.cloudSyncActive ->
+                if (isLightSurface) Color(0xFF047857) else Color(0xFF34D399)
+            else ->
+                if (isLightSurface) Color(0xFF991B1B) else Color(0xFFFCA5A5)
+        }
         Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
             Row(
                 modifier = Modifier
@@ -164,11 +176,17 @@ fun PersonalCloudScreen(
                     Icon(
                         imageVector = if (isSelfHostedMode) Icons.Rounded.Dns else Icons.Rounded.CloudDone,
                         contentDescription = null,
-                        tint = if (isSelfHostedMode) Color(0xFF10B981) else Color(0xFF38BDF8),
+                        tint = if (isSelfHostedMode && uiState.customServerConnected) {
+                            Color(0xFF10B981)
+                        } else if (isSelfHostedMode) {
+                            if (isLightSurface) Color(0xFFB45309) else Color(0xFFFBBF24)
+                        } else {
+                            Color(0xFF38BDF8)
+                        },
                     )
                     Column {
                         Text(
-                            text = "Mon Cloud Personnel",
+                            text = "Mon Cloud",
                             style = MaterialTheme.typography.headlineSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -181,7 +199,7 @@ fun PersonalCloudScreen(
                                     ?: "Connectez Google ou Serveur Indépendant"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelfHostedMode) Color(0xFF34D399) else Color(0xFF38BDF8),
+                            color = statusBadgeTint,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -204,7 +222,7 @@ fun PersonalCloudScreen(
                         shape = RoundedCornerShape(50),
                         color = when {
                             isSelfHostedMode && uiState.customServerConnected -> Color(0x2610B981)
-                            isSelfHostedMode -> Color(0x26F59E0B)
+                            isSelfHostedMode -> Color(0x2EF59E0B)
                             uiState.cloudSyncActive -> Color(0x2610B981)
                             else -> Color(0x26EF4444)
                         },
@@ -217,28 +235,18 @@ fun PersonalCloudScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
                                 contentDescription = null,
-                                tint = when {
-                                    isSelfHostedMode && uiState.customServerConnected -> Color(0xFF34D399)
-                                    isSelfHostedMode -> Color(0xFFFDE68A)
-                                    uiState.cloudSyncActive -> Color(0xFF34D399)
-                                    else -> Color(0xFFFCA5A5)
-                                },
+                                tint = statusBadgeTint,
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
                                 text = when {
                                     isSelfHostedMode && uiState.customServerConnected -> "Indépendant"
-                                    isSelfHostedMode -> "À tester"
+                                    isSelfHostedMode -> "À démarrer"
                                     uiState.cloudSyncActive -> "Privé"
                                     else -> "Hors ligne"
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = when {
-                                    isSelfHostedMode && uiState.customServerConnected -> Color(0xFF34D399)
-                                    isSelfHostedMode -> Color(0xFFFDE68A)
-                                    uiState.cloudSyncActive -> Color(0xFF34D399)
-                                    else -> Color(0xFFFCA5A5)
-                                },
+                                color = statusBadgeTint,
                             )
                         }
                     }
@@ -283,8 +291,9 @@ fun PersonalCloudScreen(
         if (uiState.cloudSyncError != null) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0x26EF4444),
-                border = BorderStroke(1.dp, Color(0x66EF4444)),
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -294,10 +303,16 @@ fun PersonalCloudScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Text(
                         text = uiState.cloudSyncError,
                         style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -460,29 +475,37 @@ fun PersonalCloudScreen(
                         ) {
                             OutlinedButton(
                                 onClick = { showServerConfigDialog = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .minimumInteractiveComponentSize()
                                     .testTag("personal_cloud_config_server_btn"),
                             ) {
-                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.size(6.dp))
+                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.size(4.dp))
                                 Text(
-                                    text = if (uiState.customServerUrl.isBlank()) "Connecter serveur" else "Modifier URL",
+                                    text = if (uiState.customServerUrl.isBlank()) "Connecter" else "Modifier URL",
+                                    fontSize = 13.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             OutlinedButton(
                                 onClick = { showApiGuideDialog = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .minimumInteractiveComponentSize()
                                     .testTag("personal_cloud_api_guide_btn"),
                             ) {
-                                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text("Créer Node.js", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text(
+                                    text = "Créer Node.js",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -552,26 +575,41 @@ fun PersonalCloudScreen(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = if (isSelfHostedMode) {
-                                    val totalText = uiState.customServerTotalBytes?.let { formatBytesFr(it) } ?: "Disque propre"
-                                    "Serveur : ${formatBytesFr(activeUsedBytes)} / $totalText"
-                                } else {
-                                    "Cible Pro : ${formatBytesFr(usedBytes)} / ${formatBytesFr(quotaBytes)} (1 To)"
+                                text = when {
+                                    isSelfHostedMode && uiState.customServerConnected -> {
+                                        val totalText = uiState.customServerTotalBytes?.let { formatBytesFr(it) }
+                                            ?: formatBytesFr(quotaBytes)
+                                        "Serveur : ${formatBytesFr(activeUsedBytes)} / $totalText"
+                                    }
+                                    isSelfHostedMode ->
+                                        "Cible : ${formatBytesFr(activeUsedBytes)} / ${formatBytesFr(quotaBytes)} (1 000 Go)"
+                                    else ->
+                                        "Cible Pro : ${formatBytesFr(usedBytes)} / ${formatBytesFr(quotaBytes)} (1 To)"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = if (isSelfHostedMode) "Max 50 Mo / fichier" else "Max 5 Mo / fichier",
+                                text = when {
+                                    isSelfHostedMode && !uiState.customServerConnected -> "Serveur arrêté"
+                                    isSelfHostedMode -> "Max 50 Mo / fichier"
+                                    else -> "Max 5 Mo / fichier"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF6EE7B7),
+                                color = if (isSelfHostedMode && !uiState.customServerConnected) {
+                                    Color(0xFFFDE68A)
+                                } else {
+                                    Color(0xFF6EE7B7)
+                                },
                             )
                         }
 
-                        if (isSelfHostedMode) {
+                        if (isSelfHostedMode && uiState.customServerConnected) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color(0x2610B981),
@@ -586,15 +624,40 @@ fun PersonalCloudScreen(
                                 ) {
                                     Text(
                                         text = if (uiState.customServerTotalBytes != null) {
-                                            "Serveur Indépendant actif : ${formatBytesFr(activeUsedBytes)} / ${formatBytesFr(uiState.customServerTotalBytes)}"
+                                            "Serveur Indépendant connecté : ${formatBytesFr(activeUsedBytes)} / ${formatBytesFr(uiState.customServerTotalBytes)}"
                                         } else {
-                                            "Serveur Indépendant actif (${uiState.customServerUrl})"
+                                            "Serveur Indépendant connecté (${uiState.customServerUrl})"
                                         },
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color(0xFF6EE7B7),
                                     )
                                     Text(
                                         text = "Vos fichiers sont stockés directement sur votre propre serveur sans passer par Firebase ni sites tiers.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                    )
+                                }
+                            }
+                        } else if (isSelfHostedMode) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0x26F59E0B),
+                                border = BorderStroke(1.dp, Color(0x66F59E0B)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("personal_cloud_self_hosted_offline_notice"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "Serveur configuré (${uiState.customServerUrl}) — hors ligne",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFFFDE68A),
+                                    )
+                                    Text(
+                                        text = "Aucun serveur Node.js ne répond encore sur cette adresse. Pour obtenir vos 1 000 Go réels, lancez « server.js » sur un VPS/PC équipé d'un disque 1 To+ (ou dans Termux via « Créer Node.js » ci-dessus), puis appuyez sur ↻.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.88f),
                                     )

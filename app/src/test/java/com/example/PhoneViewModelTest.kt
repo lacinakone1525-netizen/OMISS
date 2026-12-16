@@ -713,6 +713,45 @@ class PhoneViewModelTest {
     }
 
     @Test
+    fun `offline local node server failure reports cloudSyncError without polluting green status banner`() {
+        val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val failingClient = FakeSelfHostedCloudClient(
+                failHealthError = "Failed to connect to /127.0.0.1:8787",
+            )
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = FakeCloudSync(),
+                            updateChecker = null,
+                            ioDispatcher = dispatcher,
+                            customServerStore = FakeCustomServerStore(),
+                            selfHostedClient = failingClient,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+            vm.configureSelfHostedServer("http://127.0.0.1:8787", "", enable = true)
+
+            assertTrue(vm.uiState.value.customServerEnabled)
+            assertFalse(vm.uiState.value.customServerConnected)
+            assertNull(vm.uiState.value.virtualStatusMessage)
+            val err = vm.uiState.value.cloudSyncError
+            assertNotNull(err)
+            assertTrue(err!!.contains("Node.js", ignoreCase = true))
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun `galaxy modes, split screen multi window, aod, auto rotate and power saving update state consistently`() {
         val vm = PhoneViewModel(updateChecker = null)
 
@@ -1111,18 +1150,23 @@ private class FakeCustomServerStore : com.example.cloud.CustomServerConfigStore 
 private class FakeSelfHostedCloudClient(
     private val serverName: String = "Serveur Test",
     private val totalBytes: Long = 1000L * 1024L * 1024L * 1024L,
+    private val failHealthError: String? = null,
 ) : com.example.cloud.SelfHostedCloudClient {
     private val files = mutableListOf<com.example.cloud.SelfHostedCloudFile>()
     private val payloads = mutableMapOf<String, ByteArray>()
 
     override suspend fun testHealth(serverUrl: String, authToken: String): Result<com.example.cloud.SelfHostedHealth> =
-        Result.success(
-            com.example.cloud.SelfHostedHealth(
-                serverName = serverName,
-                usedBytes = payloads.values.sumOf { it.size.toLong() },
-                totalBytes = totalBytes,
-            ),
-        )
+        if (failHealthError != null) {
+            Result.failure(java.io.IOException(failHealthError))
+        } else {
+            Result.success(
+                com.example.cloud.SelfHostedHealth(
+                    serverName = serverName,
+                    usedBytes = payloads.values.sumOf { it.size.toLong() },
+                    totalBytes = totalBytes,
+                ),
+            )
+        }
 
     override suspend fun listFiles(serverUrl: String, authToken: String): Result<List<com.example.cloud.SelfHostedCloudFile>> =
         Result.success(files.toList())

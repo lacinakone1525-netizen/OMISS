@@ -1489,11 +1489,27 @@ class PhoneViewModel(
                     it.copy(
                         isPersonalCloudBusy = false,
                         customServerConnected = false,
-                        cloudSyncError = err.localizedMessage ?: "Connexion au serveur indépendant impossible.",
-                        virtualStatusMessage = err.localizedMessage ?: "Connexion au serveur indépendant impossible.",
+                        cloudSyncError = formatSelfHostedConnectionError(normalizedUrl, err),
+                        virtualStatusMessage = null,
                     )
                 }
             }
+        }
+    }
+
+    private fun formatSelfHostedConnectionError(serverUrl: String, err: Throwable?): String {
+        val raw = err?.localizedMessage ?: err?.message.orEmpty()
+        val isLocalLoopback = serverUrl.contains("127.0.0.1") || serverUrl.contains("localhost")
+        val isRefused = raw.contains("Failed to connect", ignoreCase = true) ||
+            raw.contains("ECONNREFUSED", ignoreCase = true) ||
+            raw.contains("Connection refused", ignoreCase = true)
+        return when {
+            isLocalLoopback && isRefused ->
+                "Serveur Node.js arrêté sur $serverUrl. Appuyez sur « Créer Node.js », lancez la commande dans Termux (ou sur un VPS 1 000 Go), puis appuyez sur Actualiser (↻)."
+            isRefused ->
+                "Serveur injoignable ($serverUrl). Vérifiez qu'il est bien démarré et accessible."
+            raw.isNotBlank() -> raw
+            else -> "Connexion au serveur indépendant impossible."
         }
     }
 
@@ -1544,8 +1560,8 @@ class PhoneViewModel(
             }
             _uiState.update { state ->
                 val health = healthResult.getOrNull()
-                val errMsg = filesResult.exceptionOrNull()?.localizedMessage
-                    ?: healthResult.exceptionOrNull()?.localizedMessage
+                val rawThrowable = filesResult.exceptionOrNull() ?: healthResult.exceptionOrNull()
+                val errMsg = rawThrowable?.let { formatSelfHostedConnectionError(cfg.serverUrl, it) }
                 state.copy(
                     isPersonalCloudBusy = false,
                     customServerConnected = healthResult.isSuccess || filesResult.isSuccess,
@@ -1554,9 +1570,12 @@ class PhoneViewModel(
                     customServerTotalBytes = health?.totalBytes ?: state.customServerTotalBytes,
                     personalCloudFiles = if (state.customServerEnabled && mapped != null) mapped else state.personalCloudFiles,
                     cloudSyncError = if (state.customServerEnabled) errMsg else state.cloudSyncError,
-                    virtualStatusMessage = if (!silent && errMsg == null) {
-                        "Serveur indépendant synchronisé (${mapped?.size ?: state.personalCloudFiles.size} fichier(s))."
-                    } else state.virtualStatusMessage,
+                    virtualStatusMessage = when {
+                        !silent && errMsg == null ->
+                            "Serveur indépendant synchronisé (${mapped?.size ?: state.personalCloudFiles.size} fichier(s))."
+                        errMsg != null -> null
+                        else -> state.virtualStatusMessage
+                    },
                 )
             }
         }
