@@ -20,6 +20,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import android.os.StatFs
+import com.example.cloud.EmbeddedOmissiHttpServer
 import com.example.cloud.HttpSelfHostedCloudClient
 import com.example.cloud.OmissiAuthScreen
 import com.example.cloud.OmissiCloudRepository
@@ -27,6 +29,7 @@ import com.example.cloud.SharedPreferencesCustomServerStore
 import com.example.cloud.attemptAutoSignIn
 import com.example.cloud.authStateFlow
 import com.example.cloud.signOutUser
+import java.io.File
 import com.example.device.AndroidDeviceHardwareBridge
 import com.example.ui.phone.PhoneRootScreen
 import com.example.ui.phone.PhoneViewModel
@@ -89,6 +92,7 @@ private fun OmissiAppContent() {
                         localVirtualAppStore = SharedPreferencesVirtualAppStore(app, scopeKey = "local"),
                         customServerStore = SharedPreferencesCustomServerStore(app, scopeKey = "local"),
                         selfHostedClient = HttpSelfHostedCloudClient(),
+                        embeddedServerController = createEmbeddedServer(app, scopeKey = "local"),
                     )
                 }
             },
@@ -144,6 +148,7 @@ private fun OmissiAppContent() {
                             localVirtualAppStore = SharedPreferencesVirtualAppStore(app, scopeKey = "user_${user.uid}"),
                             customServerStore = SharedPreferencesCustomServerStore(app, scopeKey = "user_${user.uid}"),
                             selfHostedClient = HttpSelfHostedCloudClient(),
+                            embeddedServerController = createEmbeddedServer(app, scopeKey = "user_${user.uid}"),
                         )
                     }
                 },
@@ -160,4 +165,17 @@ private fun OmissiAppContent() {
             }
         }
     }
+}
+
+private fun createEmbeddedServer(app: android.content.Context, scopeKey: String): EmbeddedOmissiHttpServer {
+    val safeScope = scopeKey.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val dir = File(app.filesDir, "omissi_embedded_server/$safeScope")
+    return EmbeddedOmissiHttpServer(
+        rootDir = dir,
+        totalCapacityProvider = {
+            runCatching {
+                StatFs(app.filesDir.absolutePath).totalBytes
+            }.getOrElse { app.filesDir.totalSpace }
+        },
+    )
 }

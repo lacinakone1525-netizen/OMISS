@@ -8,6 +8,7 @@ import com.example.BuildConfig
 import com.example.cloud.CustomServerConfig
 import com.example.cloud.CustomServerConfigStore
 import com.example.cloud.HttpSelfHostedCloudClient
+import com.example.cloud.LocalEmbeddedServerController
 import com.example.cloud.OmissiCloudSync
 import com.example.cloud.SelfHostedCloudClient
 import com.example.cloud.SelfHostedCloudFile
@@ -150,6 +151,7 @@ class PhoneViewModel(
     private val localVirtualAppStore: LocalVirtualAppStore? = null,
     private val customServerStore: CustomServerConfigStore? = null,
     private val selfHostedClient: SelfHostedCloudClient? = HttpSelfHostedCloudClient(),
+    private val embeddedServerController: LocalEmbeddedServerController? = null,
 ) : ViewModel() {
 
     private val initialPinConfig = localPinStore?.loadPinConfig()
@@ -193,6 +195,11 @@ class PhoneViewModel(
             refreshSelfHostedCloud(silent = true)
         }
         checkForAppUpdates(silent = true)
+    }
+
+    override fun onCleared() {
+        embeddedServerController?.stop()
+        super.onCleared()
     }
 
     fun dismissVirtualStatusMessage() {
@@ -1456,6 +1463,7 @@ class PhoneViewModel(
         }
 
         if (!enable) {
+            embeddedServerController?.stop()
             _uiState.update {
                 it.copy(
                     isPersonalCloudBusy = false,
@@ -1467,7 +1475,10 @@ class PhoneViewModel(
         }
 
         viewModelScope.launch {
-            val healthResult = withContext(ioDispatcher) { client.testHealth(normalizedUrl, resolvedToken) }
+            val healthResult = withContext(ioDispatcher) {
+                embeddedServerController?.ensureRunningForUrl(normalizedUrl, resolvedToken)
+                client.testHealth(normalizedUrl, resolvedToken)
+            }
             healthResult.onSuccess { health ->
                 val filesResult = withContext(ioDispatcher) { client.listFiles(normalizedUrl, resolvedToken) }
                 val mappedFiles = filesResult.getOrNull()?.map { it.toPersonalCloudFile() } ?: selfHostedCloudFiles
@@ -1524,6 +1535,7 @@ class PhoneViewModel(
         currentCustomServerConfig = nextConfig
         customServerStore?.saveConfig(nextConfig)
         if (!enabled) {
+            embeddedServerController?.stop()
             _uiState.update {
                 it.copy(
                     customServerEnabled = false,
@@ -1552,8 +1564,12 @@ class PhoneViewModel(
             _uiState.update { it.copy(isPersonalCloudBusy = true) }
         }
         viewModelScope.launch {
-            val healthResult = withContext(ioDispatcher) { client.testHealth(cfg.serverUrl, cfg.authToken) }
-            val filesResult = withContext(ioDispatcher) { client.listFiles(cfg.serverUrl, cfg.authToken) }
+            val (healthResult, filesResult) = withContext(ioDispatcher) {
+                embeddedServerController?.ensureRunningForUrl(cfg.serverUrl, cfg.authToken)
+                val h = client.testHealth(cfg.serverUrl, cfg.authToken)
+                val f = client.listFiles(cfg.serverUrl, cfg.authToken)
+                h to f
+            }
             val mapped = filesResult.getOrNull()?.map { it.toPersonalCloudFile() }
             if (mapped != null) {
                 selfHostedCloudFiles = mapped

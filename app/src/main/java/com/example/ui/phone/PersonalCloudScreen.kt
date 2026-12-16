@@ -408,7 +408,8 @@ fun PersonalCloudScreen(
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                     border = BorderStroke(
                         1.dp,
@@ -441,8 +442,9 @@ fun PersonalCloudScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = "Serveur Indépendant (VPS / Termux)",
+                                        text = "Serveur Indépendant (Local / VPS)",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = if (uiState.customServerUrl.isNotBlank()) {
@@ -586,9 +588,9 @@ fun PersonalCloudScreen(
                                         "Serveur : ${formatBytesFr(activeUsedBytes)} / $totalText"
                                     }
                                     isSelfHostedMode ->
-                                        "Cible : ${formatBytesFr(activeUsedBytes)} / ${formatBytesFr(quotaBytes)} (1 000 Go)"
+                                        "Cible : ${formatBytesFr(activeUsedBytes)} / ${formatBytesFr(quotaBytes)}"
                                     else ->
-                                        "Cible Pro : ${formatBytesFr(usedBytes)} / ${formatBytesFr(quotaBytes)} (1 To)"
+                                        "Cible Pro : ${formatBytesFr(usedBytes)} / ${formatBytesFr(quotaBytes)}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.9f),
@@ -631,8 +633,14 @@ fun PersonalCloudScreen(
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color(0xFF6EE7B7),
                                     )
+                                    val isLoopback = uiState.customServerUrl.contains("127.0.0.1") ||
+                                        uiState.customServerUrl.contains("localhost")
                                     Text(
-                                        text = "Vos fichiers sont stockés directement sur votre propre serveur sans passer par Firebase ni sites tiers.",
+                                        text = if (isLoopback) {
+                                            "Serveur HTTP actif sur votre téléphone (capacité réelle de votre disque). Pour obtenir 1 000 Go (1 To) hors appareil, hébergez « server.js » via « Créer Node.js » sur un VPS/PC 1 To+."
+                                        } else {
+                                            "Vos fichiers sont stockés directement sur votre propre serveur sans passer par Firebase ni sites tiers."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.88f),
                                     )
@@ -770,7 +778,10 @@ fun PersonalCloudScreen(
                 item(key = "personal_cloud_empty") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -810,7 +821,8 @@ fun PersonalCloudScreen(
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                         border = BorderStroke(1.dp, Color(0x3338BDF8)),
                         modifier = Modifier
