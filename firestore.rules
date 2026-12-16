@@ -129,6 +129,46 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidShopProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.distributorName is string && data.distributorName.size() >= 1 && data.distributorName.size() <= 100 &&
+             data.distributorId is string && data.distributorId.size() <= 40 &&
+             data.whatsappPhone is string && data.whatsappPhone.size() <= 32 &&
+             data.currency is string && data.currency in ['FCFA', 'EUR', 'USD'] &&
+             data.shopTagline is string && data.shopTagline.size() <= 180 &&
+             data.officialPortalUrl is string && data.officialPortalUrl.size() <= 260 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShopProduct(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category is string && data.category in ['Énergie', 'Immunité', 'Cœur & Oméga', 'Os & Articulations', 'Digestion'] &&
+             data.description is string && data.description.size() <= 500 &&
+             data.priceAmount is int && data.priceAmount >= 0 && data.priceAmount <= 50000000 &&
+             data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 60 &&
+             data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 99999 &&
+             data.inStock is bool &&
+             data.accentArgb is int &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShopOrder(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.customerPhone is string && data.customerPhone.size() >= 1 && data.customerPhone.size() <= 40 &&
+             data.deliveryAddress is string && data.deliveryAddress.size() <= 240 &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000 &&
+             data.totalAmount is int && data.totalAmount >= 0 && data.totalAmount <= 500000000 &&
+             data.currency is string && data.currency in ['FCFA', 'EUR', 'USD'] &&
+             data.status is string && data.status in ['PENDING', 'CONFIRMED', 'DELIVERED'] &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get, list: if isOwner(userId);
 
@@ -262,6 +302,79 @@ service cloud.firestore {
           allow update: if false;
           allow delete: if isOwner(userId) && isValidId(cloudFileId) && isValidId(chunkId);
         }
+      }
+
+      match /shopSettings/{settingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow create: if isOwner(userId) && isValidId(settingId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'distributorName', 'distributorId', 'whatsappPhone',
+                           'currency', 'shopTagline', 'officialPortalUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'distributorName', 'distributorId', 'whatsappPhone',
+                           'currency', 'shopTagline', 'officialPortalUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidShopProfile(incoming());
+        allow update: if isOwner(userId) && isValidId(settingId) &&
+                         isValidShopProfile(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'distributorName', 'distributorId', 'whatsappPhone',
+                           'currency', 'shopTagline', 'officialPortalUrl', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      match /shopProducts/{productId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow create: if isOwner(userId) && isValidId(productId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'category', 'description', 'priceAmount',
+                           'unitLabel', 'stockCount', 'inStock', 'accentArgb', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'category', 'description', 'priceAmount',
+                           'unitLabel', 'stockCount', 'inStock', 'accentArgb', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidShopProduct(incoming());
+        allow update: if isOwner(userId) && isValidId(productId) &&
+                         isValidShopProduct(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'category', 'description', 'priceAmount',
+                           'unitLabel', 'stockCount', 'inStock', 'accentArgb', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      match /shopOrders/{orderId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(orderId);
+        allow create: if isOwner(userId) && isValidId(orderId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'customerName', 'customerPhone', 'deliveryAddress',
+                           'itemsSummary', 'totalAmount', 'currency', 'status', 'dateLabel',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'customerName', 'customerPhone', 'deliveryAddress',
+                           'itemsSummary', 'totalAmount', 'currency', 'status', 'dateLabel',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidShopOrder(incoming());
+        allow update: if isOwner(userId) && isValidId(orderId) &&
+                         isValidShopOrder(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'deliveryAddress', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(orderId);
       }
     }
 

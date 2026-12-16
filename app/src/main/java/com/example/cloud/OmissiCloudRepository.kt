@@ -121,6 +121,46 @@ class OmissiCloudRepository(
     override fun observePersonalCloudFiles(userId: String): Flow<List<OmissiPersonalCloudFileDoc>> =
         observeSubcollection(userId, "personalCloud", OmissiPersonalCloudFileDoc::class.java)
 
+    override fun observeShopProfile(userId: String): Flow<OmissiShopProfileDoc?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/shopSettings/$SHOP_PROFILE_DOC_ID"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("shopSettings").document(SHOP_PROFILE_DOC_ID)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        snapshot.toObject(
+                            OmissiShopProfileDoc::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw OmissiCloudSyncException(
+                        "[${OperationType.GET.value} $path] ${(firestoreError ?: error).localizedMessage ?: "Lecture profil boutique impossible"}",
+                        error,
+                    )
+                },
+        )
+    }
+
+    override fun observeShopProducts(userId: String): Flow<List<OmissiShopProductDoc>> =
+        observeSubcollection(userId, "shopProducts", OmissiShopProductDoc::class.java)
+
+    override fun observeShopOrders(userId: String): Flow<List<OmissiShopOrderDoc>> =
+        observeSubcollection(userId, "shopOrders", OmissiShopOrderDoc::class.java)
+
     private fun <T : Any> observeSubcollection(
         userId: String,
         subcollection: String,
@@ -739,6 +779,242 @@ class OmissiCloudRepository(
         }
     }
 
+    override suspend fun ensureInitialShopCatalog(
+        userId: String,
+        defaultProfile: com.example.ui.phone.DistributorProfile,
+        defaultProducts: List<com.example.ui.phone.ShopSupplement>,
+    ): Result<Unit> {
+        val path = "users/$userId/shopSettings/$SHOP_PROFILE_DOC_ID"
+        return try {
+            val uid = requireUserId(userId)
+            val userDoc = db.collection("users").document(uid)
+            val profileRef = userDoc.collection("shopSettings").document(SHOP_PROFILE_DOC_ID)
+            val existingProfile = profileRef.get().await()
+            val existingProducts = userDoc.collection("shopProducts").limit(1).get().await()
+            if (existingProfile.exists() && !existingProducts.isEmpty) {
+                return Result.success(Unit)
+            }
+
+            val batch = db.batch()
+            if (!existingProfile.exists()) {
+                batch.set(profileRef, shopProfileCreatePayload(uid, defaultProfile))
+            }
+            if (existingProducts.isEmpty) {
+                defaultProducts.forEach { product ->
+                    if (isValidDocId(product.id)) {
+                        batch.set(
+                            userDoc.collection("shopProducts").document(product.id),
+                            shopProductCreatePayload(uid, product),
+                        )
+                    }
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.WRITE, path))
+        }
+    }
+
+    override suspend fun upsertShopProfile(
+        userId: String,
+        profile: com.example.ui.phone.DistributorProfile,
+    ): Result<Unit> {
+        val path = "users/$userId/shopSettings/$SHOP_PROFILE_DOC_ID"
+        var op = OperationType.UPDATE
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = db.collection("users").document(uid)
+                .collection("shopSettings").document(SHOP_PROFILE_DOC_ID)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                op = OperationType.CREATE
+                docRef.set(shopProfileCreatePayload(uid, profile)).await()
+            } else {
+                docRef.update(shopProfileUpdatePayload(profile)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, op, path))
+        }
+    }
+
+    override suspend fun saveShopProduct(
+        userId: String,
+        product: com.example.ui.phone.ShopSupplement,
+    ): Result<Unit> {
+        val path = "users/$userId/shopProducts/${product.id}"
+        var op = OperationType.UPDATE
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(product.id)) { "Identifiant de produit invalide" }
+            val docRef = db.collection("users").document(uid)
+                .collection("shopProducts").document(product.id)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                op = OperationType.CREATE
+                docRef.set(shopProductCreatePayload(uid, product)).await()
+            } else {
+                docRef.update(shopProductUpdatePayload(product)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, op, path))
+        }
+    }
+
+    override suspend fun deleteShopProduct(userId: String, productId: String): Result<Unit> {
+        val path = "users/$userId/shopProducts/$productId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(productId)) { "Identifiant de produit invalide" }
+            db.collection("users").document(uid)
+                .collection("shopProducts").document(productId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.DELETE, path))
+        }
+    }
+
+    override suspend fun createShopOrder(
+        userId: String,
+        order: com.example.ui.phone.ShopOrder,
+    ): Result<Unit> {
+        val path = "users/$userId/shopOrders/${order.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(order.id)) { "Identifiant de commande invalide" }
+            val safeCurrency = if (order.currency in ALLOWED_SHOP_CURRENCIES) order.currency else "FCFA"
+            val safeStatus = if (order.status in ALLOWED_ORDER_STATUSES) order.status else "PENDING"
+            db.collection("users").document(uid)
+                .collection("shopOrders").document(order.id)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "customerName" to order.customerName.trim().ifBlank { "Client" }.take(100),
+                        "customerPhone" to order.customerPhone.trim().ifBlank { "-" }.take(40),
+                        "deliveryAddress" to order.deliveryAddress.trim().take(240),
+                        "itemsSummary" to order.itemsSummary.trim().ifBlank { "Commande NeoLife" }.take(1000),
+                        "totalAmount" to order.totalAmount.coerceIn(0L, 500_000_000L),
+                        "currency" to safeCurrency,
+                        "status" to safeStatus,
+                        "dateLabel" to order.dateLabel.trim().ifBlank { "Aujourd'hui" }.take(60),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun updateShopOrderStatus(
+        userId: String,
+        orderId: String,
+        status: String,
+    ): Result<Unit> {
+        val path = "users/$userId/shopOrders/$orderId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(orderId)) { "Identifiant de commande invalide" }
+            val safeStatus = if (status in ALLOWED_ORDER_STATUSES) status else "PENDING"
+            db.collection("users").document(uid)
+                .collection("shopOrders").document(orderId)
+                .update(
+                    mapOf(
+                        "status" to safeStatus,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.UPDATE, path))
+        }
+    }
+
+    override suspend fun deleteShopOrder(userId: String, orderId: String): Result<Unit> {
+        val path = "users/$userId/shopOrders/$orderId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(orderId)) { "Identifiant de commande invalide" }
+            db.collection("users").document(uid)
+                .collection("shopOrders").document(orderId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.DELETE, path))
+        }
+    }
+
+    private fun shopProfileCreatePayload(
+        uid: String,
+        profile: com.example.ui.phone.DistributorProfile,
+    ): Map<String, Any> = shopProfileUpdatePayload(profile) + mapOf(
+        "userId" to uid,
+        "createdAt" to FieldValue.serverTimestamp(),
+    )
+
+    private fun shopProfileUpdatePayload(
+        profile: com.example.ui.phone.DistributorProfile,
+    ): Map<String, Any> {
+        val safeCurrency = if (profile.currency in ALLOWED_SHOP_CURRENCIES) profile.currency else "FCFA"
+        return mapOf(
+            "distributorName" to profile.distributorName.trim().ifBlank { "Distributeur Indépendant" }.take(100),
+            "distributorId" to profile.distributorId.trim().take(40),
+            "whatsappPhone" to profile.whatsappPhone.trim().take(32),
+            "currency" to safeCurrency,
+            "shopTagline" to profile.shopTagline.trim().take(180),
+            "officialPortalUrl" to profile.officialPortalUrl.trim().take(260),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+    }
+
+    private fun shopProductCreatePayload(
+        uid: String,
+        product: com.example.ui.phone.ShopSupplement,
+    ): Map<String, Any> = shopProductUpdatePayload(product) + mapOf(
+        "userId" to uid,
+        "createdAt" to FieldValue.serverTimestamp(),
+    )
+
+    private fun shopProductUpdatePayload(
+        product: com.example.ui.phone.ShopSupplement,
+    ): Map<String, Any> {
+        val safeCategory = if (product.category in ALLOWED_SHOP_CATEGORIES) product.category else "Énergie"
+        val cleanStock = product.stockCount.coerceIn(0, 99_999)
+        return mapOf(
+            "name" to product.name.trim().ifBlank { "Complément NeoLife" }.take(120),
+            "category" to safeCategory,
+            "description" to product.description.trim().take(500),
+            "priceAmount" to product.priceAmount.coerceIn(0L, 50_000_000L),
+            "unitLabel" to product.unitLabel.trim().ifBlank { "1 flacon" }.take(60),
+            "stockCount" to cleanStock,
+            "inStock" to (product.inStock && cleanStock > 0),
+            "accentArgb" to product.accentArgb,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+    }
+
     private fun generateDropCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val random = SecureRandom()
@@ -754,6 +1030,10 @@ class OmissiCloudRepository(
         val DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]+$")
         val DROP_CODE_REGEX = Regex("^[A-Z0-9]{6,16}$")
         val ALLOWED_DROP_CATEGORIES = setOf("Images", "Audio", "Documents", "Installations")
+        val ALLOWED_SHOP_CATEGORIES = setOf("Énergie", "Immunité", "Cœur & Oméga", "Os & Articulations", "Digestion")
+        val ALLOWED_SHOP_CURRENCIES = setOf("FCFA", "EUR", "USD")
+        val ALLOWED_ORDER_STATUSES = setOf("PENDING", "CONFIRMED", "DELIVERED")
+        const val SHOP_PROFILE_DOC_ID = "profile"
         const val PERSONAL_CLOUD_CHUNK_BYTES = 400_000
         const val MAX_PERSONAL_CLOUD_BYTES = 5_242_880
         const val MAX_PERSONAL_CLOUD_CHUNKS = 16

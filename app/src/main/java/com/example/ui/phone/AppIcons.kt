@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -566,6 +567,17 @@ fun AppIconArtwork(
                         }
                         drawPath(upperTip, color = Color(0xFFF59E0B))
                     }
+                }
+            }
+
+            PhoneAppId.SHOP -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF065F46)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Storefront, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
                 }
             }
 

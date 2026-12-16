@@ -99,21 +99,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 
 private val HOME_FAVORITE_APPS = listOf(
+    PhoneAppId.SHOP,
     PhoneAppId.CAMERA,
     PhoneAppId.RECORDER,
     PhoneAppId.CLOUD,
     PhoneAppId.FILES,
     PhoneAppId.STORE,
     PhoneAppId.WEB_APP,
-    PhoneAppId.HARDWARE,
     PhoneAppId.SETTINGS,
 )
 
 private val WORK_SPACE_APPS = listOf(
+    PhoneAppId.SHOP,
     PhoneAppId.CLOUD,
     PhoneAppId.FILES,
     PhoneAppId.CONTACTS,
-    PhoneAppId.CALENDAR,
     PhoneAppId.TASKS,
     PhoneAppId.NOTES,
     PhoneAppId.WEB_APP,

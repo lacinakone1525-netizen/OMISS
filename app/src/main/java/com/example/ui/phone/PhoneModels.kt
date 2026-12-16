@@ -27,6 +27,7 @@ enum class PhoneAppId(
     CLOUD("Mon Cloud"),
     HARDWARE("Matériel & OS"),
     STORE("Play Store"),
+    SHOP("Boutique"),
     WEB_APP("OMISSI Web"),
 }
 
@@ -245,6 +246,187 @@ data class StoreCatalogApp(
     val iconLetter: String,
 )
 
+enum class ShopCategory(val label: String) {
+    ALL("Tous"),
+    ENERGY("Énergie"),
+    IMMUNITY("Immunité"),
+    HEART("Cœur & Oméga"),
+    BONES("Os & Articulations"),
+    DIGESTION("Digestion"),
+}
+
+enum class ShopCurrency(val code: String) {
+    FCFA("FCFA"),
+    EUR("EUR"),
+    USD("USD"),
+}
+
+enum class ShopOrderStatus(val code: String, val label: String) {
+    PENDING("PENDING", "En attente"),
+    CONFIRMED("CONFIRMED", "Confirmée"),
+    DELIVERED("DELIVERED", "Livrée"),
+}
+
+data class DistributorProfile(
+    val distributorName: String = "KONE LACINA",
+    val distributorId: String = "",
+    val whatsappPhone: String = "",
+    val currency: String = "FCFA",
+    val shopTagline: String = "Bien-être cellulaire & nutrition complète • Distributeur Indépendant NeoLife International",
+    val officialPortalUrl: String = "https://shopneolife.com",
+)
+
+data class ShopSupplement(
+    val id: String,
+    val name: String,
+    val category: String,
+    val description: String,
+    val priceAmount: Long,
+    val unitLabel: String,
+    val stockCount: Int,
+    val inStock: Boolean,
+    val accentArgb: Long = 0xFF059669L,
+)
+
+data class ShopOrder(
+    val id: String,
+    val customerName: String,
+    val customerPhone: String,
+    val deliveryAddress: String,
+    val itemsSummary: String,
+    val totalAmount: Long,
+    val currency: String,
+    val status: String = "PENDING",
+    val dateLabel: String = "Aujourd'hui",
+)
+
+fun formatShopPrice(amount: Long, currency: String): String {
+    val clean = amount.coerceAtLeast(0L).toString()
+    val grouped = clean.reversed().chunked(3).joinToString(" ").reversed()
+    return when (currency) {
+        "EUR" -> "$grouped €"
+        "USD" -> "$$grouped"
+        else -> "$grouped FCFA"
+    }
+}
+
+object SampleNeoLifeData {
+    val defaultProfile = DistributorProfile()
+
+    val defaultProducts = listOf(
+        ShopSupplement(
+            id = "nl_pro_vitality",
+            name = "Pro Vitality+",
+            category = "Énergie",
+            description = "Complexe quotidien complet combinant Tre-en-en, Carotenoid Complex, Salmon Oil Plus et vitamines/minéraux essentiels.",
+            priceAmount = 34000L,
+            unitLabel = "30 sachets",
+            stockCount = 15,
+            inStock = true,
+            accentArgb = 0xFF059669L,
+        ),
+        ShopSupplement(
+            id = "nl_tre_en_en",
+            name = "Tre-en-en Grain Concentrates",
+            category = "Énergie",
+            description = "Lipides et stérols de céréales complètes pour soutenir la nutrition et l'énergie cellulaire au quotidien.",
+            priceAmount = 26500L,
+            unitLabel = "120 gélules",
+            stockCount = 18,
+            inStock = true,
+            accentArgb = 0xFFD97706L,
+        ),
+        ShopSupplement(
+            id = "nl_formula_iv_plus",
+            name = "Formula IV Plus",
+            category = "Énergie",
+            description = "Formule multi-vitamines et minéraux sans fer enrichie en lipides et stérols Tre-en-en.",
+            priceAmount = 29000L,
+            unitLabel = "60 sachets",
+            stockCount = 12,
+            inStock = true,
+            accentArgb = 0xFF0D9488L,
+        ),
+        ShopSupplement(
+            id = "nl_carotenoid",
+            name = "Carotenoid Complex",
+            category = "Immunité",
+            description = "Caroténoïdes issus de fruits et légumes entiers pour soutenir les défenses antioxydantes naturelles.",
+            priceAmount = 33000L,
+            unitLabel = "90 gélules",
+            stockCount = 10,
+            inStock = true,
+            accentArgb = 0xFFEA580CL,
+        ),
+        ShopSupplement(
+            id = "nl_vit_c",
+            name = "Vitamin C (Sustained Release)",
+            category = "Immunité",
+            description = "Vitamine C à libération prolongée sur 6 heures avec complexe de bioflavonoïdes d'agrumes.",
+            priceAmount = 16500L,
+            unitLabel = "100 comprimés",
+            stockCount = 22,
+            inStock = true,
+            accentArgb = 0xFFF59E0BL,
+        ),
+        ShopSupplement(
+            id = "nl_chelated_zinc",
+            name = "Chelated Zinc",
+            category = "Immunité",
+            description = "Zinc chélaté haute biodisponibilité contribuant au fonctionnement normal du système immunitaire.",
+            priceAmount = 14000L,
+            unitLabel = "100 comprimés",
+            stockCount = 20,
+            inStock = true,
+            accentArgb = 0xFF2563EBL,
+        ),
+        ShopSupplement(
+            id = "nl_salmon_oil_plus",
+            name = "Omega-3 Salmon Oil Plus",
+            category = "Cœur & Oméga",
+            description = "Huile de saumon pure apportant les 8 oméga-3 naturels (EPA, DHA, DPA...) pour cœur, cerveau et articulations.",
+            priceAmount = 27500L,
+            unitLabel = "90 gélules",
+            stockCount = 16,
+            inStock = true,
+            accentArgb = 0xFF0284C7L,
+        ),
+        ShopSupplement(
+            id = "nl_cal_mag",
+            name = "Chelated Cal-Mag + Vitamine D3",
+            category = "Os & Articulations",
+            description = "Calcium, magnésium et vitamine D3 (1 000 UI) pour le maintien d'une ossature et d'une fonction musculaire normales.",
+            priceAmount = 17500L,
+            unitLabel = "90 comprimés",
+            stockCount = 14,
+            inStock = true,
+            accentArgb = 0xFF4F46E5L,
+        ),
+        ShopSupplement(
+            id = "nl_full_motion",
+            name = "Full Motion",
+            category = "Os & Articulations",
+            description = "Glucosamine pure associée à des plantes et minéraux régénérants pour le confort articulaire.",
+            priceAmount = 24000L,
+            unitLabel = "90 comprimés",
+            stockCount = 9,
+            inStock = true,
+            accentArgb = 0xFF7C3AEDL,
+        ),
+        ShopSupplement(
+            id = "nl_aloe_vera_plus",
+            name = "Aloe Vera Plus",
+            category = "Digestion",
+            description = "Boisson rafraîchissante au gel pur d'Aloe Vera, camomille et ginseng pour le bien-être digestif.",
+            priceAmount = 18500L,
+            unitLabel = "1 Litre",
+            stockCount = 11,
+            inStock = true,
+            accentArgb = 0xFF16A34AL,
+        ),
+    )
+}
+
 data class PhoneUiState(
     val activeApp: PhoneAppId? = null,
     val activeSpace: PhoneSpace = PhoneSpace.PERSONAL,
@@ -362,6 +544,12 @@ data class PhoneUiState(
     val appVersionLabel: String = "v1.0 (build 1)",
     val appUpdateStatus: com.example.update.AppUpdateStatus = com.example.update.AppUpdateStatus.Idle,
     val updateBannerDismissed: Boolean = false,
+    // Boutique Distributeur Indépendant NeoLife
+    val shopProfile: DistributorProfile = SampleNeoLifeData.defaultProfile,
+    val shopProducts: List<ShopSupplement> = SampleNeoLifeData.defaultProducts,
+    val shopCartQuantities: Map<String, Int> = emptyMap(),
+    val shopOrders: List<ShopOrder> = emptyList(),
+    val shopStatusMessage: String? = null,
 )
 
 object SamplePhoneData {

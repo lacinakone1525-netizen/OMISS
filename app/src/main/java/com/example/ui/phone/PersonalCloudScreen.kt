@@ -93,6 +93,7 @@ fun PersonalCloudScreen(
     onConfigureSelfHostedServer: (url: String, token: String, enable: Boolean, clearToken: Boolean) -> Unit = { _, _, _, _ -> },
     onToggleSelfHostedServer: (Boolean) -> Unit = {},
     onRefreshSelfHostedCloud: () -> Unit = {},
+    onOpenCloudExtensions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val categories = listOf("Tous", "Images", "Audio", "Documents", "Installations")
@@ -690,7 +691,7 @@ fun PersonalCloudScreen(
                                         color = Color(0xFFFDE68A),
                                     )
                                     Text(
-                                        text = "Le plafond logiciel OMISSI est à 1 000 Go (1 To), mais Firebase gratuit est limité à 1 Go réel. Pour être 100 % indépendant, branchez votre propre serveur ci-dessous.",
+                                        text = "Le plafond logiciel OMISSI est à 1 000 Go (1 To), mais Firebase gratuit est limité à 1 Go réel. Pour être 100 % indépendant, branchez votre propre serveur ci-dessus.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.86f),
                                     )
@@ -812,6 +813,12 @@ fun PersonalCloudScreen(
                             )
                             TextButton(onClick = onOpenFilesApp) {
                                 Text("Voir mes fichiers locaux OMISSI →")
+                            }
+                            TextButton(
+                                onClick = onOpenCloudExtensions,
+                                modifier = Modifier.testTag("personal_cloud_external_providers_btn"),
+                            ) {
+                                Text("Sites Cloud en ligne (Drive, MEGA, pCloud…) →")
                             }
                         }
                     }

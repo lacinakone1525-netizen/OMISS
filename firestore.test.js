@@ -463,3 +463,127 @@ test("PersonalCloud: owner can create metadata + chunks with parent gate, list, 
   await assertSucceeds(cloudRef.delete());
 });
 
+test("NeoLife Shop: owner can manage shopSettings, shopProducts, and shopOrders; invalid inputs & cross-user/unauth denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+  const aliceDoc = aliceDb.collection("users").doc(ALICE_UID);
+
+  const validSettings = {
+    userId: ALICE_UID,
+    distributorName: "KONE LACINA",
+    distributorId: "NL-CI-88412",
+    whatsappPhone: "+2250700000001",
+    currency: "FCFA",
+    shopTagline: "Bien-être cellulaire & nutrition NeoLife International",
+    officialPortalUrl: "https://shopneolife.com",
+    createdAt: now,
+    updatedAt: now,
+  };
+  const validProduct = {
+    userId: ALICE_UID,
+    name: "Pro Vitality+",
+    category: "Énergie",
+    description: "Complexe quotidien complet pour vitalité cellulaire.",
+    priceAmount: 32500,
+    unitLabel: "30 sachets",
+    stockCount: 14,
+    inStock: true,
+    accentArgb: 0xff059669,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const validOrder = {
+    userId: ALICE_UID,
+    customerName: "Amadou Diallo",
+    customerPhone: "+225 07 48 12 90 11",
+    deliveryAddress: "Cocody Angré, Abidjan",
+    itemsSummary: "2x Pro Vitality+ (65 000 FCFA)",
+    totalAmount: 65000,
+    currency: "FCFA",
+    status: "PENDING",
+    dateLabel: "Aujourd'hui • 10:15",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("shopSettings").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("shopProducts").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("shopOrders").get());
+
+  // Owner CRUD succeeds
+  await assertSucceeds(aliceDoc.collection("shopSettings").doc("profile").set(validSettings));
+  await assertSucceeds(
+    aliceDoc.collection("shopSettings").doc("profile").update({
+      currency: "EUR",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(aliceDoc.collection("shopProducts").doc("nl_pro_vitality").set(validProduct));
+  await assertSucceeds(
+    aliceDoc.collection("shopProducts").doc("nl_pro_vitality").update({
+      priceAmount: 34000,
+      stockCount: 12,
+      inStock: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(aliceDoc.collection("shopProducts").get());
+
+  await assertSucceeds(aliceDoc.collection("shopOrders").doc("ord_1").set(validOrder));
+  await assertSucceeds(
+    aliceDoc.collection("shopOrders").doc("ord_1").update({
+      status: "CONFIRMED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(aliceDoc.collection("shopOrders").get());
+
+  // Reject invalid currency, invalid category, negative price, invalid status, or ghost field
+  await assertFails(
+    aliceDoc.collection("shopSettings").doc("bad").set({
+      ...validSettings,
+      currency: "BTC",
+    })
+  );
+  await assertFails(
+    aliceDoc.collection("shopProducts").doc("bad_cat").set({
+      ...validProduct,
+      category: "Médicaments",
+    })
+  );
+  await assertFails(
+    aliceDoc.collection("shopProducts").doc("bad_price").set({
+      ...validProduct,
+      priceAmount: -500,
+    })
+  );
+  await assertFails(
+    aliceDoc.collection("shopOrders").doc("bad_status").set({
+      ...validOrder,
+      status: "CANCELLED_FREE",
+    })
+  );
+  await assertFails(
+    aliceDoc.collection("shopOrders").doc("bad_ghost").set({
+      ...validOrder,
+      id: "bad_ghost",
+    })
+  );
+
+  // Cross-user isolation
+  const bobViewAlice = bobDb.collection("users").doc(ALICE_UID);
+  await assertFails(bobViewAlice.collection("shopSettings").get());
+  await assertFails(bobViewAlice.collection("shopProducts").get());
+  await assertFails(bobViewAlice.collection("shopOrders").get());
+  await assertFails(bobViewAlice.collection("shopProducts").doc("nl_pro_vitality").delete());
+  await assertFails(bobViewAlice.collection("shopOrders").doc("ord_1").update({ status: "DELIVERED", updatedAt: now }));
+
+  // Owner delete
+  await assertSucceeds(aliceDoc.collection("shopProducts").doc("nl_pro_vitality").delete());
+  await assertSucceeds(aliceDoc.collection("shopOrders").doc("ord_1").delete());
+});
+

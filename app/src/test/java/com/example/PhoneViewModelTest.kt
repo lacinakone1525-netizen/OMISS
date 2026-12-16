@@ -811,6 +811,102 @@ class PhoneViewModelTest {
         assertNull(vm.uiState.value.splitScreenSecondaryApp)
         assertEquals(PhoneAppId.CLOUD, vm.uiState.value.activeApp)
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `neolife distributor shop manages catalog, cart, order stock deduction, status, and cloud sync`() {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val fakeRepo = FakeCloudSync()
+            val fakeShopStore = FakeShopStore()
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = fakeRepo,
+                            currentUserId = "uid_dist_1",
+                            currentUserEmail = "dist@neolife.example",
+                            currentUserDisplayName = "KONE LACINA",
+                            updateChecker = null,
+                            localShopStore = fakeShopStore,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+            assertTrue(vm.uiState.value.shopProducts.isNotEmpty())
+            val firstProduct = vm.uiState.value.shopProducts.first()
+            val initialStock = firstProduct.stockCount
+
+            // Save distributor profile
+            vm.saveDistributorProfile(
+                com.example.ui.phone.DistributorProfile(
+                    distributorName = "Lacina Nutrition",
+                    distributorId = "NL-CI-9012",
+                    whatsappPhone = "+2250701020304",
+                    currency = "FCFA",
+                    shopTagline = "Vitalité cellulaire",
+                    officialPortalUrl = "https://shopneolife.com",
+                ),
+            )
+            assertEquals("Lacina Nutrition", vm.uiState.value.shopProfile.distributorName)
+            assertEquals("NL-CI-9012", fakeShopStore.savedProfile?.distributorId)
+
+            // Add custom supplement product
+            vm.saveShopProduct(
+                id = null,
+                name = "NeoLifeShake Vanille",
+                category = "Énergie",
+                description = "Protéines complètes",
+                priceAmount = 28000L,
+                unitLabel = "15 sachets",
+                stockCount = 5,
+                inStock = true,
+            )
+            val added = vm.uiState.value.shopProducts.first { it.name == "NeoLifeShake Vanille" }
+            assertEquals(28000L, added.priceAmount)
+
+            // Add 2 units of firstProduct to cart and 1 unit of added product
+            vm.addToShopCart(firstProduct.id)
+            vm.addToShopCart(firstProduct.id)
+            vm.addToShopCart(added.id)
+            assertEquals(2, vm.uiState.value.shopCartQuantities[firstProduct.id])
+            assertEquals(1, vm.uiState.value.shopCartQuantities[added.id])
+
+            // Decrement firstProduct to 1
+            vm.decrementShopCart(firstProduct.id)
+            assertEquals(1, vm.uiState.value.shopCartQuantities[firstProduct.id])
+
+            // Submit order -> verifies total, stock decrement, cart cleared, cloud sync
+            val order = vm.submitShopOrder(
+                customerName = "Mariam Traoré",
+                customerPhone = "+225 05 11 22 33 44",
+                deliveryAddress = "Cocody, Abidjan",
+            )
+            assertNotNull(order)
+            assertEquals(firstProduct.priceAmount + 28000L, order!!.totalAmount)
+            assertTrue(vm.uiState.value.shopCartQuantities.isEmpty())
+            assertEquals(1, vm.uiState.value.shopOrders.size)
+
+            val updatedFirst = vm.uiState.value.shopProducts.first { it.id == firstProduct.id }
+            assertEquals(initialStock - 1, updatedFirst.stockCount)
+            assertTrue(fakeRepo.savedOrders.any { it.id == order.id })
+
+            // Update order status & delete custom product
+            vm.updateShopOrderStatus(order.id, com.example.ui.phone.ShopOrderStatus.CONFIRMED.code)
+            assertEquals("CONFIRMED", vm.uiState.value.shopOrders.first { it.id == order.id }.status)
+
+            vm.deleteShopProduct(added.id)
+            assertFalse(vm.uiState.value.shopProducts.any { it.id == added.id })
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
 }
 
 private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {
@@ -1026,8 +1122,20 @@ private class FakeCloudSync(
 
     private val personalCloudFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.example.cloud.OmissiPersonalCloudFileDoc>>(emptyList())
     private val personalCloudPayloads = mutableMapOf<String, ByteArray>()
+    val savedShopProducts = mutableListOf<com.example.ui.phone.ShopSupplement>()
+    val savedOrders = mutableListOf<com.example.ui.phone.ShopOrder>()
+    var savedShopProfile: com.example.ui.phone.DistributorProfile? = null
 
     override fun observePersonalCloudFiles(userId: String) = personalCloudFlow
+
+    override fun observeShopProfile(userId: String) =
+        kotlinx.coroutines.flow.emptyFlow<com.example.cloud.OmissiShopProfileDoc?>()
+
+    override fun observeShopProducts(userId: String) =
+        kotlinx.coroutines.flow.emptyFlow<List<com.example.cloud.OmissiShopProductDoc>>()
+
+    override fun observeShopOrders(userId: String) =
+        kotlinx.coroutines.flow.emptyFlow<List<com.example.cloud.OmissiShopOrderDoc>>()
 
     override suspend fun ensureInitialWorkspace(
         userId: String,
@@ -1137,6 +1245,70 @@ private class FakeCloudSync(
         val doc = sharedDrops[shareCode]
             ?: return Result.failure(IllegalArgumentException("Code introuvable"))
         return Result.success(doc)
+    }
+
+    override suspend fun ensureInitialShopCatalog(
+        userId: String,
+        defaultProfile: com.example.ui.phone.DistributorProfile,
+        defaultProducts: List<com.example.ui.phone.ShopSupplement>,
+    ) = Result.success(Unit)
+
+    override suspend fun upsertShopProfile(
+        userId: String,
+        profile: com.example.ui.phone.DistributorProfile,
+    ): Result<Unit> {
+        savedShopProfile = profile
+        return Result.success(Unit)
+    }
+
+    override suspend fun saveShopProduct(
+        userId: String,
+        product: com.example.ui.phone.ShopSupplement,
+    ): Result<Unit> {
+        savedShopProducts.removeAll { it.id == product.id }
+        savedShopProducts.add(product)
+        return Result.success(Unit)
+    }
+
+    override suspend fun deleteShopProduct(userId: String, productId: String): Result<Unit> {
+        savedShopProducts.removeAll { it.id == productId }
+        return Result.success(Unit)
+    }
+
+    override suspend fun createShopOrder(
+        userId: String,
+        order: com.example.ui.phone.ShopOrder,
+    ): Result<Unit> {
+        savedOrders.add(order)
+        return Result.success(Unit)
+    }
+
+    override suspend fun updateShopOrderStatus(userId: String, orderId: String, status: String): Result<Unit> {
+        val idx = savedOrders.indexOfFirst { it.id == orderId }
+        if (idx >= 0) savedOrders[idx] = savedOrders[idx].copy(status = status)
+        return Result.success(Unit)
+    }
+
+    override suspend fun deleteShopOrder(userId: String, orderId: String): Result<Unit> {
+        savedOrders.removeAll { it.id == orderId }
+        return Result.success(Unit)
+    }
+}
+
+private class FakeShopStore : com.example.shop.LocalShopStore {
+    var savedProfile: com.example.ui.phone.DistributorProfile? = null
+    var savedProducts: List<com.example.ui.phone.ShopSupplement> = emptyList()
+    var savedOrders: List<com.example.ui.phone.ShopOrder> = emptyList()
+
+    override fun loadState(): com.example.shop.PersistedShopState? = null
+    override fun saveProfile(profile: com.example.ui.phone.DistributorProfile) {
+        savedProfile = profile
+    }
+    override fun saveProducts(products: List<com.example.ui.phone.ShopSupplement>) {
+        savedProducts = products
+    }
+    override fun saveOrders(orders: List<com.example.ui.phone.ShopOrder>) {
+        savedOrders = orders
     }
 }
 

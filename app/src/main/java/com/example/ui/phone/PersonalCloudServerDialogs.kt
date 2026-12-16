@@ -94,11 +94,11 @@ fun SelfHostedConfigDialog(
         title = { Text("Mon Serveur Indépendant") },
         text = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
                 Text(
-                    text = "Utilisez le serveur intégré sur votre téléphone (127.0.0.1:8787) ou branchez votre propre VPS Node.js 1 To en HTTPS.",
+                    text = "Utilisez le serveur local du téléphone ou entrez l'adresse HTTPS de votre propre VPS 1 To.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(
@@ -129,19 +129,19 @@ fun SelfHostedConfigDialog(
                 OutlinedTextField(
                     value = urlDraft,
                     onValueChange = { urlDraft = it },
-                    label = { Text("Adresse du serveur (HTTPS ou local)") },
-                    placeholder = { Text("monserveur.com ou http://127.0.0.1:8787") },
+                    label = { Text("Adresse du serveur") },
+                    placeholder = { Text("mon-vps.com ou http://127.0.0.1:8787") },
                     singleLine = true,
                     isError = trimmedUrl.isNotEmpty() && !isIncompletePrefix && validationResult.isFailure,
                     supportingText = {
                         when {
                             isIncompletePrefix -> Text(
-                                text = "Complétez après https:// avec votre domaine (ex : cloud.mondomaine.com) ou choisissez « Téléphone (:8787) ».",
+                                text = "Nécessite votre propre VPS 1 To en ligne. Sans VPS, touchez « Téléphone (:8787) ».",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             trimmedUrl.isEmpty() -> Text(
-                                text = "Tapez simplement votre domaine (https:// ajouté automatiquement) ou choisissez « Téléphone (:8787) ».",
+                                text = "Touchez « Téléphone (:8787) » ci-dessus ou entrez votre domaine VPS.",
                                 style = MaterialTheme.typography.labelSmall,
                             )
                             validationResult.isFailure -> Text(
@@ -170,9 +170,9 @@ fun SelfHostedConfigDialog(
                     label = {
                         Text(
                             if (hasSavedToken) {
-                                "Jeton Bearer (laisser vide pour garder l'actuel)"
+                                "Jeton Bearer (vide = garder)"
                             } else {
-                                "Jeton secret Bearer (optionnel)"
+                                "Jeton Bearer (optionnel)"
                             },
                         )
                     },
@@ -201,11 +201,6 @@ fun SelfHostedConfigDialog(
                         )
                     }
                 }
-                Text(
-                    text = "Sécurité : HTTPS obligatoire sur Internet ; http://127.0.0.1:8787 démarre directement le serveur local OMISSI.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 if (onOpenNodeJsWizard != null) {
                     OutlinedButton(
                         onClick = onOpenNodeJsWizard,
@@ -215,7 +210,7 @@ fun SelfHostedConfigDialog(
                     ) {
                         Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Créer un serveur Node.js (Termux / VPS)")
+                        Text("Code Node.js / Déployer 1 To")
                     }
                 }
             }
@@ -261,8 +256,19 @@ const PORT = process.env.PORT || 8787;
 const TOKEN = process.env.OMISSI_TOKEN || "";
 const DATA_DIR = path.join(__dirname, "omissi_storage");
 const DB_FILE = path.join(DATA_DIR, "index.json");
-const TOTAL_CAP = 1000 * 1024 * 1024 * 1024; // 1000 Go
+const FALLBACK_CAP = Number(process.env.OMISSI_CAP_GB || 1000) * 1024 * 1024 * 1024;
 fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function getRealDiskTotalBytes() {
+  try {
+    if (typeof fs.statfsSync === "function") {
+      const s = fs.statfsSync(DATA_DIR);
+      const total = Number(s.blocks) * Number(s.bsize);
+      if (total > 0) return total;
+    }
+  } catch {}
+  return FALLBACK_CAP;
+}
 
 function loadIndex() {
   try { return JSON.parse(fs.readFileSync(DB_FILE, "utf8")); }
@@ -300,7 +306,7 @@ http.createServer((req, res) => {
     return sendJson(res, 200, {
       serverName: "Mon Serveur Node.js OMISSI",
       usedBytes,
-      totalBytes: TOTAL_CAP
+      totalBytes: getRealDiskTotalBytes()
     });
   }
   if (req.method === "GET" && url === "/files") {
@@ -357,6 +363,12 @@ http.createServer((req, res) => {
 
     val apiSpecText = remember {
         """
+# Déployer en HTTPS sur votre VPS / PC 1 To+ :
+# Option A (domaine VPS avec SSL auto Caddy) :
+caddy reverse-proxy --from votre-domaine.com --to 127.0.0.1:8787
+# Option B (HTTPS gratuit sans nom de domaine via Cloudflare) :
+cloudflared tunnel --url http://127.0.0.1:8787
+
 # 5 routes HTTP attendues par OMISSI (Node.js / Python / Go)
 # En-tête optionnel : Authorization: Bearer VOTRE_JETON
 

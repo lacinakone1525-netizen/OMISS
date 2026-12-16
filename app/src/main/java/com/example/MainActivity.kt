@@ -31,6 +31,7 @@ import com.example.cloud.authStateFlow
 import com.example.cloud.signOutUser
 import java.io.File
 import com.example.device.AndroidDeviceHardwareBridge
+import com.example.shop.SharedPreferencesShopStore
 import com.example.ui.phone.PhoneRootScreen
 import com.example.ui.phone.PhoneViewModel
 import com.example.ui.phone.SharedPreferencesPinStore
@@ -93,6 +94,7 @@ private fun OmissiAppContent() {
                         customServerStore = SharedPreferencesCustomServerStore(app, scopeKey = "local"),
                         selfHostedClient = HttpSelfHostedCloudClient(),
                         embeddedServerController = createEmbeddedServer(app, scopeKey = "local"),
+                        localShopStore = SharedPreferencesShopStore(app, scopeKey = "local"),
                     )
                 }
             },
@@ -149,6 +151,7 @@ private fun OmissiAppContent() {
                             customServerStore = SharedPreferencesCustomServerStore(app, scopeKey = "user_${user.uid}"),
                             selfHostedClient = HttpSelfHostedCloudClient(),
                             embeddedServerController = createEmbeddedServer(app, scopeKey = "user_${user.uid}"),
+                            localShopStore = SharedPreferencesShopStore(app, scopeKey = "user_${user.uid}"),
                         )
                     }
                 },
@@ -169,13 +172,43 @@ private fun OmissiAppContent() {
 
 private fun createEmbeddedServer(app: android.content.Context, scopeKey: String): EmbeddedOmissiHttpServer {
     val safeScope = scopeKey.replace(Regex("[^A-Za-z0-9._-]"), "_")
-    val dir = File(app.filesDir, "omissi_embedded_server/$safeScope")
+    val internalDir = File(app.filesDir, "omissi_embedded_server/$safeScope")
+    val externalCandidates = runCatching {
+        app.getExternalFilesDirs(null)
+            .drop(1)
+            .filterNotNull()
+            .filter { it.exists() || it.mkdirs() }
+    }.getOrDefault(emptyList())
+
+    val internalTotal = runCatching { StatFs(app.filesDir.absolutePath).totalBytes }
+        .getOrElse { app.filesDir.totalSpace }
+    val bestExternal = externalCandidates.maxByOrNull { dir ->
+        runCatching { StatFs(dir.absolutePath).totalBytes }.getOrDefault(0L)
+    }
+    val bestExternalTotal = bestExternal?.let {
+        runCatching { StatFs(it.absolutePath).totalBytes }.getOrDefault(0L)
+    } ?: 0L
+
+    val useExternal = bestExternal != null && bestExternalTotal > internalTotal
+    val targetRoot = if (useExternal) {
+        File(bestExternal, "omissi_embedded_server/$safeScope")
+    } else {
+        internalDir
+    }
+    val fallbackRoot = targetRoot.parentFile ?: app.filesDir
+
     return EmbeddedOmissiHttpServer(
-        rootDir = dir,
+        rootDir = targetRoot,
         totalCapacityProvider = {
             runCatching {
-                StatFs(app.filesDir.absolutePath).totalBytes
-            }.getOrElse { app.filesDir.totalSpace }
+                val dir = if (targetRoot.exists() || targetRoot.mkdirs()) targetRoot else fallbackRoot
+                StatFs(dir.absolutePath).totalBytes
+            }.getOrElse { targetRoot.totalSpace }
+        },
+        serverLabel = if (useExternal) {
+            "Serveur Local OMISSI (Stockage Externe)"
+        } else {
+            "Serveur Local OMISSI (Téléphone)"
         },
     )
 }

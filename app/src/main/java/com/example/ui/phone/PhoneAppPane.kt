@@ -207,6 +207,7 @@ fun PhoneAppPane(
             onConfigureSelfHostedServer = viewModel::configureSelfHostedServer,
             onToggleSelfHostedServer = viewModel::toggleSelfHostedServer,
             onRefreshSelfHostedCloud = { viewModel.refreshSelfHostedCloud(silent = false) },
+            onOpenCloudExtensions = { viewModel.openApp(PhoneAppId.MEMORY) },
             modifier = modifier,
         )
 
@@ -250,6 +251,23 @@ fun PhoneAppPane(
             onUninstallApp = viewModel::uninstallVirtualApp,
             onOpenVirtualApp = viewModel::openVirtualApp,
             onDismissStatus = viewModel::dismissVirtualStatusMessage,
+            modifier = modifier,
+        )
+
+        PhoneAppId.SHOP -> NeoLifeShopScreen(
+            uiState = uiState,
+            onAddToCart = viewModel::addToShopCart,
+            onDecrementCart = viewModel::decrementShopCart,
+            onClearCart = viewModel::clearShopCart,
+            onSubmitOrder = viewModel::submitShopOrder,
+            onUpdateOrderStatus = viewModel::updateShopOrderStatus,
+            onDeleteOrder = viewModel::deleteShopOrder,
+            onSaveProduct = viewModel::saveShopProduct,
+            onDeleteProduct = viewModel::deleteShopProduct,
+            onRestoreDefaults = viewModel::restoreDefaultNeoLifeCatalog,
+            onSaveProfile = viewModel::saveDistributorProfile,
+            onOpenOfficialPortal = viewModel::openWebPortalUrl,
+            onDismissStatus = viewModel::dismissShopStatusMessage,
             modifier = modifier,
         )
 

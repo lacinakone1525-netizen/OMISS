@@ -134,6 +134,55 @@ data class OmissiCloudChunkDoc(
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class OmissiShopProfileDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val distributorName: String = "",
+    val distributorId: String = "",
+    val whatsappPhone: String = "",
+    val currency: String = "FCFA",
+    val shopTagline: String = "",
+    val officialPortalUrl: String = "https://shopneolife.com",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiShopProductDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val category: String = "Énergie",
+    val description: String = "",
+    val priceAmount: Long = 0L,
+    val unitLabel: String = "",
+    val stockCount: Int = 0,
+    val inStock: Boolean = true,
+    val accentArgb: Long = 0xFF059669L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiShopOrderDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val deliveryAddress: String = "",
+    val itemsSummary: String = "",
+    val totalAmount: Long = 0L,
+    val currency: String = "FCFA",
+    val status: String = "PENDING",
+    val dateLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
 interface OmissiCloudSync {
     fun observeProfile(userId: String): Flow<OmissiProfileDoc?>
     fun observeNotes(userId: String): Flow<List<OmissiNoteDoc>>
@@ -142,6 +191,9 @@ interface OmissiCloudSync {
     fun observeFiles(userId: String): Flow<List<OmissiFileDoc>>
     fun observeCloudProviders(userId: String): Flow<List<OmissiCloudProviderDoc>>
     fun observePersonalCloudFiles(userId: String): Flow<List<OmissiPersonalCloudFileDoc>>
+    fun observeShopProfile(userId: String): Flow<OmissiShopProfileDoc?>
+    fun observeShopProducts(userId: String): Flow<List<OmissiShopProductDoc>>
+    fun observeShopOrders(userId: String): Flow<List<OmissiShopOrderDoc>>
 
     suspend fun ensureInitialWorkspace(
         userId: String,
@@ -192,4 +244,35 @@ interface OmissiCloudSync {
     ): Result<String>
 
     suspend fun fetchSharedDrop(shareCode: String): Result<OmissiSharedDropDoc>
+
+    suspend fun ensureInitialShopCatalog(
+        userId: String,
+        defaultProfile: com.example.ui.phone.DistributorProfile,
+        defaultProducts: List<com.example.ui.phone.ShopSupplement>,
+    ): Result<Unit>
+
+    suspend fun upsertShopProfile(
+        userId: String,
+        profile: com.example.ui.phone.DistributorProfile,
+    ): Result<Unit>
+
+    suspend fun saveShopProduct(
+        userId: String,
+        product: com.example.ui.phone.ShopSupplement,
+    ): Result<Unit>
+
+    suspend fun deleteShopProduct(userId: String, productId: String): Result<Unit>
+
+    suspend fun createShopOrder(
+        userId: String,
+        order: com.example.ui.phone.ShopOrder,
+    ): Result<Unit>
+
+    suspend fun updateShopOrderStatus(
+        userId: String,
+        orderId: String,
+        status: String,
+    ): Result<Unit>
+
+    suspend fun deleteShopOrder(userId: String, orderId: String): Result<Unit>
 }

@@ -18,6 +18,7 @@ import com.example.device.OmissiBase64
 import com.example.device.VirtualFileRecord
 import com.example.device.categorizeMimeType
 import com.example.device.formatBytesFr
+import com.example.shop.LocalShopStore
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateStatus
 import com.example.update.GitHubReleaseUpdateChecker
@@ -152,11 +153,13 @@ class PhoneViewModel(
     private val customServerStore: CustomServerConfigStore? = null,
     private val selfHostedClient: SelfHostedCloudClient? = HttpSelfHostedCloudClient(),
     private val embeddedServerController: LocalEmbeddedServerController? = null,
+    private val localShopStore: LocalShopStore? = null,
 ) : ViewModel() {
 
     private val initialPinConfig = localPinStore?.loadPinConfig()
         ?.takeIf { it.configured && it.pin.length == 4 && it.pin.all(Char::isDigit) }
     private val initialInstalledVirtualApps = localVirtualAppStore?.loadApps().orEmpty()
+    private val initialShopState = localShopStore?.loadState()
     private var currentCustomServerConfig: CustomServerConfig = customServerStore?.loadConfig() ?: CustomServerConfig()
 
     private val _uiState = MutableStateFlow(
@@ -170,6 +173,11 @@ class PhoneViewModel(
             customServerEnabled = currentCustomServerConfig.enabled && currentCustomServerConfig.serverUrl.isNotBlank(),
             customServerUrl = currentCustomServerConfig.serverUrl,
             customServerHasToken = currentCustomServerConfig.authToken.isNotBlank(),
+            shopProfile = initialShopState?.profile ?: SampleNeoLifeData.defaultProfile.copy(
+                distributorName = currentUserDisplayName?.trim()?.takeIf { it.isNotEmpty() } ?: SampleNeoLifeData.defaultProfile.distributorName,
+            ),
+            shopProducts = initialShopState?.products ?: SampleNeoLifeData.defaultProducts,
+            shopOrders = initialShopState?.orders.orEmpty(),
         ),
     )
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
@@ -178,6 +186,7 @@ class PhoneViewModel(
     private val secondsFormat = SimpleDateFormat("ss", Locale.FRANCE)
     private val dateFormat = SimpleDateFormat("EEEE d MMM", Locale.FRANCE)
     private var workspaceSeedJob: Job? = null
+    private var shopSeedJob: Job? = null
     private var latestCloudFiles: List<FileEntry> = emptyList()
     private var firebasePersonalCloudFiles: List<PersonalCloudFile> = emptyList()
     private var selfHostedCloudFiles: List<PersonalCloudFile> = emptyList()
@@ -523,6 +532,81 @@ class PhoneViewModel(
             }
             .catch { error -> handleCloudFlowError(error) }
             .launchIn(viewModelScope)
+
+        shopSeedJob = viewModelScope.launch {
+            repo.ensureInitialShopCatalog(
+                userId = uid,
+                defaultProfile = _uiState.value.shopProfile,
+                defaultProducts = _uiState.value.shopProducts,
+            )
+        }
+
+        repo.observeShopProfile(uid)
+            .onEach { doc ->
+                if (doc != null) {
+                    val mapped = DistributorProfile(
+                        distributorName = doc.distributorName.ifBlank { "Distributeur Indépendant" },
+                        distributorId = doc.distributorId,
+                        whatsappPhone = doc.whatsappPhone,
+                        currency = doc.currency.ifBlank { "FCFA" },
+                        shopTagline = doc.shopTagline,
+                        officialPortalUrl = doc.officialPortalUrl,
+                    )
+                    localShopStore?.saveProfile(mapped)
+                    _uiState.update { it.copy(shopProfile = mapped) }
+                }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeShopProducts(uid)
+            .onEach { docs ->
+                if (docs.isEmpty() && shopSeedJob?.isActive == true) return@onEach
+                val mapped = docs
+                    .sortedWith(compareBy<com.example.cloud.OmissiShopProductDoc> { it.category }.thenBy { it.name })
+                    .map { doc ->
+                        ShopSupplement(
+                            id = doc.id,
+                            name = doc.name,
+                            category = doc.category,
+                            description = doc.description,
+                            priceAmount = doc.priceAmount,
+                            unitLabel = doc.unitLabel,
+                            stockCount = doc.stockCount,
+                            inStock = doc.inStock,
+                            accentArgb = doc.accentArgb,
+                        )
+                    }
+                if (mapped.isNotEmpty() || docs.isEmpty()) {
+                    localShopStore?.saveProducts(mapped)
+                    _uiState.update { it.copy(shopProducts = mapped) }
+                }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeShopOrders(uid)
+            .onEach { docs ->
+                val mapped = docs
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .map { doc ->
+                        ShopOrder(
+                            id = doc.id,
+                            customerName = doc.customerName,
+                            customerPhone = doc.customerPhone,
+                            deliveryAddress = doc.deliveryAddress,
+                            itemsSummary = doc.itemsSummary,
+                            totalAmount = doc.totalAmount,
+                            currency = doc.currency,
+                            status = doc.status,
+                            dateLabel = doc.dateLabel,
+                        )
+                    }
+                localShopStore?.saveOrders(mapped)
+                _uiState.update { it.copy(shopOrders = mapped) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
     }
 
     private fun handleCloudFlowError(error: Throwable) {
@@ -641,6 +725,24 @@ class PhoneViewModel(
                 webLaunchUrl = provider.url,
                 webLaunchTitle = provider.name,
                 webPortalMode = true,
+                activeVirtualApp = null,
+            )
+        }
+    }
+
+    fun openWebPortalUrl(url: String, title: String) {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) return
+        _uiState.update { state ->
+            val updatedRecents = (listOf(PhoneAppId.WEB_APP) + state.recentApps.filterNot { it == PhoneAppId.WEB_APP }).take(6)
+            state.copy(
+                activeApp = PhoneAppId.WEB_APP,
+                recentApps = updatedRecents,
+                showRecents = false,
+                isQuickSettingsOpen = false,
+                webLaunchUrl = cleanUrl,
+                webLaunchTitle = title.ifBlank { "Portail Web" },
+                webPortalMode = false,
                 activeVirtualApp = null,
             )
         }
@@ -2804,5 +2906,269 @@ class PhoneViewModel(
             acc = if (ops[j] == "+") acc + next else acc - next
         }
         return acc
+    }
+
+    // -------------------------------------------------------------------------
+    // Boutique Distributeur Indépendant NeoLife International
+    // -------------------------------------------------------------------------
+
+    fun dismissShopStatusMessage() {
+        _uiState.update { it.copy(shopStatusMessage = null) }
+    }
+
+    fun addToShopCart(productId: String) {
+        _uiState.update { state ->
+            val product = state.shopProducts.find { it.id == productId } ?: return@update state
+            if (!product.inStock || product.stockCount <= 0) {
+                return@update state.copy(shopStatusMessage = "${product.name} est actuellement en rupture de stock.")
+            }
+            val currentQty = state.shopCartQuantities[productId] ?: 0
+            if (currentQty >= product.stockCount) {
+                return@update state.copy(shopStatusMessage = "Stock maximum atteint pour ${product.name} (${product.stockCount}).")
+            }
+            val nextCart = state.shopCartQuantities.toMutableMap().apply {
+                put(productId, currentQty + 1)
+            }
+            state.copy(
+                shopCartQuantities = nextCart,
+                shopStatusMessage = null,
+            )
+        }
+    }
+
+    fun decrementShopCart(productId: String) {
+        _uiState.update { state ->
+            val currentQty = state.shopCartQuantities[productId] ?: return@update state
+            val nextCart = state.shopCartQuantities.toMutableMap()
+            if (currentQty <= 1) {
+                nextCart.remove(productId)
+            } else {
+                nextCart[productId] = currentQty - 1
+            }
+            state.copy(shopCartQuantities = nextCart)
+        }
+    }
+
+    fun clearShopCart() {
+        _uiState.update { it.copy(shopCartQuantities = emptyMap()) }
+    }
+
+    fun submitShopOrder(
+        customerName: String,
+        customerPhone: String,
+        deliveryAddress: String,
+    ): ShopOrder? {
+        val cleanName = customerName.trim().take(100)
+        val cleanPhone = customerPhone.trim().take(40)
+        val cleanAddress = deliveryAddress.trim().take(240)
+        if (cleanName.isEmpty() || cleanPhone.isEmpty()) {
+            _uiState.update {
+                it.copy(shopStatusMessage = "Renseignez le nom et le numéro du client pour valider.")
+            }
+            return null
+        }
+
+        val state = _uiState.value
+        val orderedLines = state.shopCartQuantities.entries.mapNotNull { (productId, qty) ->
+            val product = state.shopProducts.find { it.id == productId } ?: return@mapNotNull null
+            if (qty <= 0) return@mapNotNull null
+            product to qty.coerceAtMost(product.stockCount.coerceAtLeast(1))
+        }
+        if (orderedLines.isEmpty()) {
+            _uiState.update { it.copy(shopStatusMessage = "Votre panier est vide.") }
+            return null
+        }
+
+        val total = orderedLines.sumOf { (p, qty) -> p.priceAmount * qty }
+        val currency = state.shopProfile.currency
+        val summary = orderedLines.joinToString(", ") { (p, qty) ->
+            "${qty}x ${p.name} (${formatShopPrice(p.priceAmount * qty, currency)})"
+        }.take(1000)
+
+        val order = ShopOrder(
+            id = "ord_${System.currentTimeMillis()}",
+            customerName = cleanName,
+            customerPhone = cleanPhone,
+            deliveryAddress = cleanAddress,
+            itemsSummary = summary,
+            totalAmount = total,
+            currency = currency,
+            status = ShopOrderStatus.PENDING.code,
+            dateLabel = "Aujourd'hui • ${state.currentTimeText}",
+        )
+
+        val qtyById = orderedLines.associate { (p, qty) -> p.id to qty }
+        val changedProducts = mutableListOf<ShopSupplement>()
+        val updatedProducts = state.shopProducts.map { product ->
+            val bought = qtyById[product.id] ?: 0
+            if (bought > 0) {
+                val nextStock = (product.stockCount - bought).coerceAtLeast(0)
+                val updated = product.copy(
+                    stockCount = nextStock,
+                    inStock = nextStock > 0 && product.inStock,
+                )
+                changedProducts.add(updated)
+                updated
+            } else {
+                product
+            }
+        }
+        val updatedOrders = listOf(order) + state.shopOrders
+
+        localShopStore?.saveProducts(updatedProducts)
+        localShopStore?.saveOrders(updatedOrders)
+
+        _uiState.update {
+            it.copy(
+                shopProducts = updatedProducts,
+                shopOrders = updatedOrders,
+                shopCartQuantities = emptyMap(),
+                shopStatusMessage = "Commande enregistrée (${formatShopPrice(total, currency)})",
+            )
+        }
+
+        launchCloudWrite { repo, uid ->
+            val orderRes = repo.createShopOrder(uid, order)
+            changedProducts.forEach { updated ->
+                repo.saveShopProduct(uid, updated)
+            }
+            orderRes
+        }
+        return order
+    }
+
+    fun updateShopOrderStatus(orderId: String, nextStatus: String) {
+        val safeStatus = enumValues<ShopOrderStatus>().firstOrNull { it.code == nextStatus }?.code ?: return
+        val updatedOrders = _uiState.value.shopOrders.map { order ->
+            if (order.id == orderId) order.copy(status = safeStatus) else order
+        }
+        localShopStore?.saveOrders(updatedOrders)
+        _uiState.update { it.copy(shopOrders = updatedOrders) }
+        launchCloudWrite { repo, uid -> repo.updateShopOrderStatus(uid, orderId, safeStatus) }
+    }
+
+    fun deleteShopOrder(orderId: String) {
+        val updatedOrders = _uiState.value.shopOrders.filterNot { it.id == orderId }
+        localShopStore?.saveOrders(updatedOrders)
+        _uiState.update { it.copy(shopOrders = updatedOrders) }
+        launchCloudWrite { repo, uid -> repo.deleteShopOrder(uid, orderId) }
+    }
+
+    fun saveShopProduct(
+        id: String? = null,
+        name: String,
+        category: String,
+        description: String,
+        priceAmount: Long,
+        unitLabel: String,
+        stockCount: Int,
+        inStock: Boolean,
+    ) {
+        val cleanName = name.trim().take(120)
+        if (cleanName.isEmpty()) {
+            _uiState.update { it.copy(shopStatusMessage = "Le nom du complément est obligatoire.") }
+            return
+        }
+        val safeCategory = ShopCategory.entries
+            .filter { it != ShopCategory.ALL }
+            .firstOrNull { it.label == category }?.label ?: ShopCategory.ENERGY.label
+        val cleanStock = stockCount.coerceIn(0, 99_999)
+        val cleanPrice = priceAmount.coerceIn(0L, 50_000_000L)
+        val cleanUnit = unitLabel.trim().ifBlank { "1 flacon" }.take(60)
+        val existing = id?.let { targetId -> _uiState.value.shopProducts.find { it.id == targetId } }
+        val productId = existing?.id ?: "nl_custom_${System.currentTimeMillis()}"
+        val accentArgb = existing?.accentArgb ?: when (safeCategory) {
+            ShopCategory.IMMUNITY.label -> 0xFFEA580CL
+            ShopCategory.HEART.label -> 0xFF0284C7L
+            ShopCategory.BONES.label -> 0xFF4F46E5L
+            ShopCategory.DIGESTION.label -> 0xFF16A34AL
+            else -> 0xFF059669L
+        }
+
+        val item = ShopSupplement(
+            id = productId,
+            name = cleanName,
+            category = safeCategory,
+            description = description.trim().take(500),
+            priceAmount = cleanPrice,
+            unitLabel = cleanUnit,
+            stockCount = cleanStock,
+            inStock = inStock && cleanStock > 0,
+            accentArgb = accentArgb,
+        )
+
+        val current = _uiState.value.shopProducts
+        val nextList = if (current.any { it.id == productId }) {
+            current.map { if (it.id == productId) item else it }
+        } else {
+            listOf(item) + current
+        }
+        localShopStore?.saveProducts(nextList)
+        _uiState.update {
+            it.copy(
+                shopProducts = nextList,
+                shopStatusMessage = if (existing != null) "Produit mis à jour : ${item.name}" else "Produit ajouté : ${item.name}",
+            )
+        }
+        launchCloudWrite { repo, uid -> repo.saveShopProduct(uid, item) }
+    }
+
+    fun deleteShopProduct(productId: String) {
+        val nextList = _uiState.value.shopProducts.filterNot { it.id == productId }
+        val nextCart = _uiState.value.shopCartQuantities - productId
+        localShopStore?.saveProducts(nextList)
+        _uiState.update {
+            it.copy(
+                shopProducts = nextList,
+                shopCartQuantities = nextCart,
+                shopStatusMessage = "Produit retiré du catalogue.",
+            )
+        }
+        launchCloudWrite { repo, uid -> repo.deleteShopProduct(uid, productId) }
+    }
+
+    fun restoreDefaultNeoLifeCatalog() {
+        val current = _uiState.value.shopProducts
+        val currentIds = current.mapTo(mutableSetOf()) { it.id }
+        val missingDefaults = SampleNeoLifeData.defaultProducts.filterNot { it.id in currentIds }
+        if (missingDefaults.isEmpty()) {
+            _uiState.update { it.copy(shopStatusMessage = "Tous les compléments NeoLife de base sont déjà présents.") }
+            return
+        }
+        val merged = current + missingDefaults
+        localShopStore?.saveProducts(merged)
+        _uiState.update {
+            it.copy(
+                shopProducts = merged,
+                shopStatusMessage = "${missingDefaults.size} produit(s) NeoLife restauré(s).",
+            )
+        }
+        launchCloudWrite { repo, uid ->
+            var lastRes: Result<Unit> = Result.success(Unit)
+            missingDefaults.forEach { prod ->
+                lastRes = repo.saveShopProduct(uid, prod)
+            }
+            lastRes
+        }
+    }
+
+    fun saveDistributorProfile(profile: DistributorProfile) {
+        val safeCurrency = ShopCurrency.entries.firstOrNull { it.code == profile.currency }?.code ?: "FCFA"
+        val cleanProfile = DistributorProfile(
+            distributorName = profile.distributorName.trim().ifBlank { "Distributeur Indépendant" }.take(100),
+            distributorId = profile.distributorId.trim().take(40),
+            whatsappPhone = profile.whatsappPhone.trim().take(32),
+            currency = safeCurrency,
+            shopTagline = profile.shopTagline.trim().take(180),
+            officialPortalUrl = profile.officialPortalUrl.trim().take(260),
+        )
+        localShopStore?.saveProfile(cleanProfile)
+        _uiState.update {
+            it.copy(
+                shopProfile = cleanProfile,
+                shopStatusMessage = "Profil distributeur enregistré.",
+            )
+        }
+        launchCloudWrite { repo, uid -> repo.upsertShopProfile(uid, cleanProfile) }
     }
 }

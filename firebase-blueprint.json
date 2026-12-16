@@ -215,6 +215,73 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "chunkIndex", "data", "createdAt"]
+    },
+    "OmissiShopProfile": {
+      "title": "OmissiShopProfile",
+      "description": "Independent NeoLife International distributor boutique configuration and contact preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "distributorName": { "type": "string" },
+        "distributorId": { "type": "string" },
+        "whatsappPhone": { "type": "string" },
+        "currency": {
+          "type": "string",
+          "enum": ["FCFA", "EUR", "USD"]
+        },
+        "shopTagline": { "type": "string" },
+        "officialPortalUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "distributorName", "distributorId", "whatsappPhone", "currency", "shopTagline", "officialPortalUrl", "createdAt", "updatedAt"]
+    },
+    "OmissiShopProduct": {
+      "title": "OmissiShopProduct",
+      "description": "Dietary supplement catalog entry managed by the independent distributor.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["Énergie", "Immunité", "Cœur & Oméga", "Os & Articulations", "Digestion"]
+        },
+        "description": { "type": "string" },
+        "priceAmount": { "type": "integer" },
+        "unitLabel": { "type": "string" },
+        "stockCount": { "type": "integer" },
+        "inStock": { "type": "boolean" },
+        "accentArgb": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "description", "priceAmount", "unitLabel", "stockCount", "inStock", "accentArgb", "createdAt", "updatedAt"]
+    },
+    "OmissiShopOrder": {
+      "title": "OmissiShopOrder",
+      "description": "Customer supplement order recorded by the independent distributor store.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "deliveryAddress": { "type": "string" },
+        "itemsSummary": { "type": "string" },
+        "totalAmount": { "type": "integer" },
+        "currency": {
+          "type": "string",
+          "enum": ["FCFA", "EUR", "USD"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CONFIRMED", "DELIVERED"]
+        },
+        "dateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerName", "customerPhone", "deliveryAddress", "itemsSummary", "totalAmount", "currency", "status", "dateLabel", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -249,6 +316,18 @@
     "/users/{userId}/personalCloud/{cloudFileId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/OmissiCloudChunk" },
       "description": "Ordered binary chunks for files stored in OMISSI Personal Cloud."
+    },
+    "/users/{userId}/shopSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/OmissiShopProfile" },
+      "description": "Independent NeoLife distributor boutique settings for the authenticated user."
+    },
+    "/users/{userId}/shopProducts/{productId}": {
+      "schema": { "$ref": "#/entities/OmissiShopProduct" },
+      "description": "Supplement catalog items managed in the user's distributor store."
+    },
+    "/users/{userId}/shopOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/OmissiShopOrder" },
+      "description": "Customer orders saved in the user's distributor store."
     },
     "/sharedDrops/{shareCode}": {
       "schema": { "$ref": "#/entities/OmissiSharedDrop" },
