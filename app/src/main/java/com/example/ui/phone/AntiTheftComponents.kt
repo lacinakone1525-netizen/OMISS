@@ -3,6 +3,7 @@ package com.example.ui.phone
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,16 +64,20 @@ import kotlin.math.max
 fun AntiTheftRadarMap(
     device: ProtectedDevice,
     pings: List<DeviceLocationPing>,
+    onMapClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val hasValidCoords = abs(device.latitude) > 0.0001 || abs(device.longitude) > 0.0001
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = Color(0xFF07131D),
+        contentColor = Color.White,
         border = BorderStroke(1.dp, Color(0x4410B981)),
         modifier = modifier
             .fillMaxWidth()
-            .height(216.dp),
+            .height(216.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .then(if (onMapClick != null && hasValidCoords) Modifier.clickable(onClick = onMapClick) else Modifier),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Canvas(modifier = Modifier.fillMaxSize()) {

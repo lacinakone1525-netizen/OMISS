@@ -192,18 +192,28 @@ class AndroidAntiTheftLocationProvider(
         val latStr = String.format(Locale.US, "%.6f", latitude)
         val lngStr = String.format(Locale.US, "%.6f", longitude)
         val encodedLabel = Uri.encode(label.ifBlank { "Appareil OMISSI" })
-        val geoUri = Uri.parse("geo:$latStr,$lngStr?q=$latStr,$lngStr($encodedLabel)")
-        val geoIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        val hasGoogleMaps = runCatching {
+            context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps") != null
+        }.getOrDefault(false)
+
+        if (hasGoogleMaps) {
+            val geoUri = Uri.parse("geo:$latStr,$lngStr?q=$latStr,$lngStr($encodedLabel)")
+            val mapsIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(mapsIntent) }.isSuccess) {
+                return true
+            }
         }
-        if (runCatching { context.startActivity(geoIntent) }.isSuccess) {
-            return true
-        }
+
         val webUri = Uri.parse("https://maps.google.com/?q=$latStr,$lngStr")
-        val webIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+        val browserIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching { context.startActivity(webIntent) }.isSuccess
+        return runCatching { context.startActivity(browserIntent) }.isSuccess
     }
 
     override fun shareLocationText(summary: String): Boolean {

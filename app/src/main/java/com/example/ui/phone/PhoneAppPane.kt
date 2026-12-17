@@ -297,6 +297,7 @@ fun PhoneAppPane(
             onSetRemoteLostMode = { id, enabled -> viewModel.setRemoteLostMode(id, enabled) },
             onSetRemoteRingAlarm = viewModel::setRemoteRingAlarm,
             onDeleteDevice = viewModel::deleteProtectedDevice,
+            onOpenInAppMap = viewModel::openTrackedDeviceOnInAppMap,
             onOpenInMaps = viewModel::openTrackedDeviceInMaps,
             onShareLocation = viewModel::shareTrackedDeviceLocation,
             onDialImeiHelper = viewModel::dialEmergencyContact,

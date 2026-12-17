@@ -1037,6 +1037,15 @@ class PhoneViewModelTest {
             assertEquals(5.3489, savedDoc.latitude, 0.0001)
             assertEquals(1, vm.uiState.value.selectedDevicePings.size)
 
+            // Built-in interactive map works without Google Maps or geo intent hijacking
+            val currentTracked = vm.uiState.value.protectedDevices.first()
+            vm.openTrackedDeviceOnInAppMap(currentTracked)
+            assertEquals(PhoneAppId.WEB_APP, vm.uiState.value.activeApp)
+            assertEquals(
+                "https://www.openstreetmap.org/?mlat=5.348900&mlon=-4.027300#map=17/5.348900/-4.027300",
+                vm.uiState.value.webLaunchUrl,
+            )
+
             // Simulate remote trigger from a second device on the same Google account
             fakeRepo.protectedDevicesFlow.value = listOf(
                 savedDoc.copy(ringAlarm = true, lostMode = true),

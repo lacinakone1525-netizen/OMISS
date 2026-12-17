@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -28,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -101,6 +101,7 @@ fun AntiTheftScreen(
     onSetRemoteLostMode: (deviceId: String, enabled: Boolean) -> Unit,
     onSetRemoteRingAlarm: (deviceId: String, enabled: Boolean) -> Unit,
     onDeleteDevice: (String) -> Unit,
+    onOpenInAppMap: (ProtectedDevice) -> Unit,
     onOpenInMaps: (ProtectedDevice) -> Unit,
     onShareLocation: (ProtectedDevice) -> Unit,
     onDialImeiHelper: (String) -> Unit,
@@ -171,7 +172,6 @@ fun AntiTheftScreen(
             .background(MaterialTheme.colorScheme.background)
             .widthIn(max = 680.dp),
     ) {
-        // Header gradient card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -210,7 +210,7 @@ fun AntiTheftScreen(
                         text = if (uiState.cloudSyncActive) {
                             "Lié à ${uiState.cloudAccountEmail ?: "votre compte Google"}"
                         } else {
-                            "Mode local • Connectez Google pour suivre à distance"
+                            "Mode local • Enregistrement sur cet appareil"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFA7F3D0),
@@ -239,6 +239,7 @@ fun AntiTheftScreen(
         AnimatedVisibility(visible = uiState.antiTheftStatusMessage != null) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -256,7 +257,7 @@ fun AntiTheftScreen(
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onDismissStatus) {
-                        Text("OK")
+                        Text("OK", color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -271,10 +272,11 @@ fun AntiTheftScreen(
                 item {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(
                             1.dp,
-                            if (uiState.currentAntiTheftProtectionEnabled) Color(0xFF10B981) else MaterialTheme.colorScheme.outlineVariant,
+                            if (uiState.currentAntiTheftProtectionEnabled) Color(0xFF10B981) else MaterialTheme.colorScheme.outline,
                         ),
                     ) {
                         Column(
@@ -294,9 +296,10 @@ fun AntiTheftScreen(
                                             "Protection désactivée"
                                         },
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = "Enregistre la position de VOS propres téléphones sur votre compte Google OMISSI.",
+                                        text = "Enregistre la position GPS de VOTRE téléphone sur votre espace OMISSI.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -323,6 +326,7 @@ fun AntiTheftScreen(
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = Color(0x33F59E0B),
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -334,6 +338,7 @@ fun AntiTheftScreen(
                                         Text(
                                             text = "GPS Android désactivé dans les réglages.",
                                             style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f),
                                         )
                                         TextButton(
@@ -351,7 +356,10 @@ fun AntiTheftScreen(
                             Button(
                                 onClick = requestLocationAndLocate,
                                 enabled = !uiState.isAntiTheftCapturingLocation,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF059669),
+                                    contentColor = Color.White,
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("antitheft_locate_now_button"),
@@ -367,7 +375,7 @@ fun AntiTheftScreen(
                                 } else {
                                     Icon(Icons.Rounded.GpsFixed, contentDescription = null)
                                     Spacer(Modifier.size(8.dp))
-                                    Text("Localiser & synchroniser maintenant")
+                                    Text("Localiser & synchroniser maintenant", fontWeight = FontWeight.SemiBold)
                                 }
                             }
 
@@ -385,7 +393,7 @@ fun AntiTheftScreen(
                                             "Aucune position enregistrée"
                                         },
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.secondary,
                                     )
                                     Text(
                                         text = "${currentDevice.batteryLevel}% • ${currentDevice.networkType}",
@@ -401,7 +409,8 @@ fun AntiTheftScreen(
                 item {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -410,6 +419,7 @@ fun AntiTheftScreen(
                             Text(
                                 text = "Identité & Mode Perdu",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             OutlinedTextField(
                                 value = deviceNameDraft,
@@ -458,8 +468,9 @@ fun AntiTheftScreen(
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = Color(0x223B82F6),
-                        border = BorderStroke(1.dp, Color(0x443B82F6)),
+                        color = Color(0x243B82F6),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(1.dp, Color(0x553B82F6)),
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -468,6 +479,7 @@ fun AntiTheftScreen(
                             Text(
                                 text = "Conseil sécurité Honor / Côte d'Ivoire",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = "• Gardez votre numéro IMEI (*#06#) en lieu sûr pour bloquer le téléphone auprès des opérateurs (Orange, MTN, Moov) et de la police en cas de vol.\n" +
@@ -495,7 +507,8 @@ fun AntiTheftScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -507,6 +520,7 @@ fun AntiTheftScreen(
                                 Text(
                                     text = "Aucun téléphone enregistré sur ce compte",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = "Activez la protection dans l'onglet « Cet appareil » pour suivre vos téléphones sur la carte.",
@@ -527,6 +541,7 @@ fun AntiTheftScreen(
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = if (selected) Color(0xFF059669) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(16.dp))
@@ -560,13 +575,15 @@ fun AntiTheftScreen(
                             AntiTheftRadarMap(
                                 device = trackedDevice,
                                 pings = uiState.selectedDevicePings,
+                                onMapClick = { onOpenInAppMap(trackedDevice) },
                             )
                         }
 
                         item {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -577,7 +594,7 @@ fun AntiTheftScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Icon(
                                                     imageVector = if (trackedDevice.charging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
@@ -585,11 +602,24 @@ fun AntiTheftScreen(
                                                     tint = Color(0xFF10B981),
                                                     modifier = Modifier.size(16.dp),
                                                 )
-                                                Text("${trackedDevice.batteryLevel}%", style = MaterialTheme.typography.labelMedium)
+                                                Text(
+                                                    text = "${trackedDevice.batteryLevel}%",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
                                             }
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Text(trackedDevice.networkType, style = MaterialTheme.typography.labelMedium)
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Wifi,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = trackedDevice.networkType,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
                                             }
                                         }
                                         if (trackedDevice.isCurrentDevice) {
@@ -599,7 +629,11 @@ fun AntiTheftScreen(
                                                     .minimumInteractiveComponentSize()
                                                     .testTag("antitheft_refresh_device_gps"),
                                             ) {
-                                                Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser GPS")
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = "Actualiser GPS",
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                )
                                             }
                                         }
                                     }
@@ -609,14 +643,24 @@ fun AntiTheftScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Button(
-                                            onClick = { onOpenInMaps(trackedDevice) },
+                                            onClick = { onOpenInAppMap(trackedDevice) },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF0381FE),
+                                                contentColor = Color.White,
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .testTag("antitheft_open_maps_button"),
+                                                .testTag("antitheft_open_inapp_map_button"),
                                         ) {
                                             Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.size(4.dp))
-                                            Text("Google Maps")
+                                            Text("Voir carte")
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onOpenInMaps(trackedDevice) },
+                                            modifier = Modifier.testTag("antitheft_open_maps_button"),
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Ouvrir dans navigateur ou Maps", modifier = Modifier.size(16.dp))
                                         }
                                         FilledTonalButton(
                                             onClick = {
@@ -645,6 +689,7 @@ fun AntiTheftScreen(
                                             onClick = { onSetRemoteRingAlarm(trackedDevice.id, !trackedDevice.ringAlarm) },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = if (trackedDevice.ringAlarm) Color(0xFFDC2626) else Color(0xFFEA580C),
+                                                contentColor = Color.White,
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -659,6 +704,7 @@ fun AntiTheftScreen(
                                             onClick = { onSetRemoteLostMode(trackedDevice.id, !trackedDevice.lostMode) },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = if (trackedDevice.lostMode) Color(0xFF059669) else Color(0xFF991B1B),
+                                                contentColor = Color.White,
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -678,9 +724,9 @@ fun AntiTheftScreen(
                                             onClick = { onDeleteDevice(trackedDevice.id) },
                                             modifier = Modifier.testTag("antitheft_delete_device_button"),
                                         ) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.size(4.dp))
-                                            Text("Retirer cet appareil", color = Color(0xFFEF4444))
+                                            Text("Retirer cet appareil", color = Color(0xFFFCA5A5))
                                         }
                                     }
                                 }
@@ -691,6 +737,7 @@ fun AntiTheftScreen(
                             Text(
                                 text = "Historique récent des positions (${uiState.selectedDevicePings.size})",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
                         }
 
@@ -718,7 +765,8 @@ fun AntiTheftScreen(
 private fun PingHistoryRow(ping: DeviceLocationPing) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -736,6 +784,7 @@ private fun PingHistoryRow(ping: DeviceLocationPing) {
                 Text(
                     text = "${String.format(Locale.US, "%.5f", ping.latitude)}, ${String.format(Locale.US, "%.5f", ping.longitude)}",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = "${ping.recordedLabel} • ${ping.source} (±${ping.accuracyMeters.toInt()} m)",
@@ -746,7 +795,7 @@ private fun PingHistoryRow(ping: DeviceLocationPing) {
             Text(
                 text = "${ping.batteryLevel}%",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.secondary,
             )
         }
     }

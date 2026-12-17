@@ -3964,10 +3964,17 @@ class PhoneViewModel(
         launchCloudWrite { repo, uid -> repo.deleteProtectedDevice(uid, deviceId) }
     }
 
+    fun openTrackedDeviceOnInAppMap(device: com.example.antitheft.ProtectedDevice) {
+        val latStr = String.format(Locale.US, "%.6f", device.latitude)
+        val lngStr = String.format(Locale.US, "%.6f", device.longitude)
+        val url = "https://www.openstreetmap.org/?mlat=$latStr&mlon=$lngStr#map=17/$latStr/$lngStr"
+        openWebPortalUrl(url, "Carte GPS • ${device.deviceName}")
+    }
+
     fun openTrackedDeviceInMaps(device: com.example.antitheft.ProtectedDevice) {
         val opened = locationProvider?.openInExternalMaps(device.latitude, device.longitude, device.deviceName) ?: false
         if (!opened) {
-            _uiState.update { it.copy(antiTheftStatusMessage = "Aucune application de carte installée.") }
+            openTrackedDeviceOnInAppMap(device)
         }
     }
 
