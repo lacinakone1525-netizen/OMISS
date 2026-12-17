@@ -183,6 +183,66 @@ data class OmissiShopOrderDoc(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class OmissiSiteProjectDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val siteName: String = "",
+    val templateType: String = "NEOLIFE_SHOP",
+    val headline: String = "",
+    val subheadline: String = "",
+    val aboutText: String = "",
+    val ctaLabel: String = "Commander sur WhatsApp",
+    val whatsappPhone: String = "",
+    val contactEmail: String = "",
+    val cityCountry: String = "",
+    val themePreset: String = "EMERALD",
+    val highlightsJson: String = "[]",
+    val includeNeoLifeCatalog: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiProtectedDeviceDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val deviceName: String = "",
+    val modelLabel: String = "",
+    val protectionEnabled: Boolean = false,
+    val lostMode: Boolean = false,
+    val lostMessage: String = "",
+    val emergencyPhone: String = "",
+    val ringAlarm: Boolean = false,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val accuracyMeters: Double = 0.0,
+    val batteryLevel: Int = 0,
+    val charging: Boolean = false,
+    val networkType: String = "",
+    val lastSeenLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OmissiDevicePingDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val accuracyMeters: Double = 0.0,
+    val batteryLevel: Int = 0,
+    val charging: Boolean = false,
+    val networkType: String = "",
+    val source: String = "GPS",
+    val recordedLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
 interface OmissiCloudSync {
     fun observeProfile(userId: String): Flow<OmissiProfileDoc?>
     fun observeNotes(userId: String): Flow<List<OmissiNoteDoc>>
@@ -194,6 +254,9 @@ interface OmissiCloudSync {
     fun observeShopProfile(userId: String): Flow<OmissiShopProfileDoc?>
     fun observeShopProducts(userId: String): Flow<List<OmissiShopProductDoc>>
     fun observeShopOrders(userId: String): Flow<List<OmissiShopOrderDoc>>
+    fun observeSiteProject(userId: String): Flow<OmissiSiteProjectDoc?>
+    fun observeProtectedDevices(userId: String): Flow<List<OmissiProtectedDeviceDoc>>
+    fun observeDevicePings(userId: String, deviceId: String): Flow<List<OmissiDevicePingDoc>>
 
     suspend fun ensureInitialWorkspace(
         userId: String,
@@ -275,4 +338,32 @@ interface OmissiCloudSync {
     ): Result<Unit>
 
     suspend fun deleteShopOrder(userId: String, orderId: String): Result<Unit>
+
+    suspend fun upsertSiteProject(
+        userId: String,
+        project: com.example.ui.phone.WebsiteProject,
+        highlightsJson: String,
+    ): Result<Unit>
+
+    suspend fun upsertProtectedDevice(
+        userId: String,
+        device: com.example.antitheft.ProtectedDevice,
+    ): Result<Unit>
+
+    suspend fun updateProtectedDeviceFlags(
+        userId: String,
+        deviceId: String,
+        fields: Map<String, Any>,
+    ): Result<Unit>
+
+    suspend fun recordDevicePing(
+        userId: String,
+        deviceId: String,
+        ping: com.example.antitheft.DeviceLocationPing,
+    ): Result<Unit>
+
+    suspend fun deleteProtectedDevice(
+        userId: String,
+        deviceId: String,
+    ): Result<Unit>
 }

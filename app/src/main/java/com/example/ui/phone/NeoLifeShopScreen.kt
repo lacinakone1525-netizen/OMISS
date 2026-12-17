@@ -104,6 +104,7 @@ fun NeoLifeShopScreen(
     onRestoreDefaults: () -> Unit,
     onSaveProfile: (DistributorProfile) -> Unit,
     onOpenOfficialPortal: (url: String, title: String) -> Unit,
+    onOpenWebsiteBuilder: () -> Unit = {},
     onDismissStatus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -416,6 +417,7 @@ fun NeoLifeShopScreen(
                     onDeleteOrder = onDeleteOrder,
                     onSendOrderWhatsApp = ::launchWhatsAppForOrder,
                     onShareOrder = ::shareOrderText,
+                    onOpenWebsiteBuilder = onOpenWebsiteBuilder,
                 )
             }
         }
@@ -1008,6 +1010,7 @@ private fun ShopManagementTab(
     onDeleteOrder: (orderId: String) -> Unit,
     onSendOrderWhatsApp: (ShopOrder) -> Unit,
     onShareOrder: (ShopOrder) -> Unit,
+    onOpenWebsiteBuilder: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -1078,6 +1081,18 @@ private fun ShopManagementTab(
                         Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("Exporter ma boutique web (boutique-neolife.html)")
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenWebsiteBuilder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("shop_open_website_builder_button"),
+                    ) {
+                        Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Personnaliser mon Site Web complet")
                     }
 
                     Row(

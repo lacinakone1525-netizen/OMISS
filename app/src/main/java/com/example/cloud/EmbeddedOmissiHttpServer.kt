@@ -25,6 +25,7 @@ interface LocalEmbeddedServerController {
     val isRunning: Boolean
     val boundPort: Int
     fun ensureRunningForUrl(serverUrl: String, authToken: String): Boolean
+    fun publishStaticWebsite(html: String): Boolean = false
     fun stop()
 }
 
@@ -59,6 +60,20 @@ class EmbeddedOmissiHttpServer(
 
     private val indexFile: File
         get() = File(rootDir, "index.json")
+
+    private val siteIndexFile: File
+        get() = File(rootDir, "site/index.html")
+
+    override fun publishStaticWebsite(html: String): Boolean {
+        return runCatching {
+            synchronized(lock) {
+                val target = siteIndexFile
+                target.parentFile?.mkdirs()
+                target.writeText(html, Charsets.UTF_8)
+            }
+            true
+        }.getOrDefault(false)
+    }
 
     override fun ensureRunningForUrl(serverUrl: String, authToken: String): Boolean {
         val parsed = runCatching { URI(serverUrl) }.getOrNull() ?: return false
@@ -164,6 +179,28 @@ class EmbeddedOmissiHttpServer(
 
                 if (method == "OPTIONS") {
                     writeResponse(output, 204, "text/plain", ByteArray(0))
+                    return
+                }
+
+                if (method == "GET" && (rawTarget == "/site" || rawTarget == "/site/" || rawTarget == "/site/index.html")) {
+                    val htmlBytes = synchronized(lock) {
+                        val file = siteIndexFile
+                        if (file.exists() && file.isFile) {
+                            file.readBytes()
+                        } else {
+                            """
+                                <!doctype html>
+                                <html lang="fr"><meta charset="utf-8">
+                                <meta name="viewport" content="width=device-width,initial-scale=1">
+                                <title>OMISSI Web Studio</title>
+                                <body style="font-family:sans-serif;padding:24px;">
+                                <h1>Site en attente de publication</h1>
+                                <p>Publiez votre site depuis l'application <strong>Créateur Web</strong> d'OMISSI.</p>
+                                </body></html>
+                            """.trimIndent().toByteArray(Charsets.UTF_8)
+                        }
+                    }
+                    writeResponse(output, 200, "text/html; charset=utf-8", htmlBytes)
                     return
                 }
 

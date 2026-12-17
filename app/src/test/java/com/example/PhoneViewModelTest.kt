@@ -907,6 +907,201 @@ class PhoneViewModelTest {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `website builder switches templates, adds blocks, syncs neolife catalog, publishes locally, and persists`() {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val fakeRepo = FakeCloudSync()
+            val fakeSiteStore = FakeSiteStore()
+            val fakeServer = FakeEmbeddedServerController()
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = fakeRepo,
+                            currentUserId = "uid_web_1",
+                            currentUserEmail = "lacina@omissi.app",
+                            currentUserDisplayName = "KONE LACINA",
+                            updateChecker = null,
+                            embeddedServerController = fakeServer,
+                            localSiteStore = fakeSiteStore,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+
+            // Apply BUSINESS template
+            vm.applySiteTemplate(com.example.ui.phone.SiteTemplateType.BUSINESS)
+            assertEquals(com.example.ui.phone.SiteTemplateType.BUSINESS, vm.uiState.value.websiteProject.templateType)
+            assertFalse(vm.uiState.value.websiteProject.includeNeoLifeCatalog)
+            assertEquals(com.example.ui.phone.SiteTemplateType.BUSINESS, fakeSiteStore.saved?.templateType)
+
+            // Add and remove highlight block
+            val beforeBlocks = vm.uiState.value.websiteProject.highlights.size
+            vm.addSiteHighlight("Audit Express", "Analyse complète en 48h", "20 000 FCFA")
+            assertEquals(beforeBlocks + 1, vm.uiState.value.websiteProject.highlights.size)
+            val createdId = vm.uiState.value.websiteProject.highlights.last().id
+            vm.removeSiteHighlight(createdId)
+            assertEquals(beforeBlocks, vm.uiState.value.websiteProject.highlights.size)
+
+            // Edit and save project details
+            vm.saveWebsiteProject(
+                vm.uiState.value.websiteProject.copy(
+                    siteName = "Lacina Digital & Santé",
+                    whatsappPhone = "+2250701020304",
+                    themePreset = com.example.ui.phone.SiteThemePreset.MIDNIGHT_GOLD,
+                ),
+            )
+            assertEquals("Lacina Digital & Santé", fakeRepo.savedSiteProject?.siteName)
+
+            // Sync with NeoLife shop enables catalog
+            vm.syncWebsiteWithNeoLifeShop()
+            assertTrue(vm.uiState.value.websiteProject.includeNeoLifeCatalog)
+            assertEquals(com.example.ui.phone.SiteTemplateType.NEOLIFE_SHOP, vm.uiState.value.websiteProject.templateType)
+
+            // Publish locally writes static HTML and starts loopback server
+            val liveUrl = vm.publishWebsiteLocally()
+            assertEquals("http://127.0.0.1:8787/site", liveUrl)
+            assertEquals(liveUrl, vm.uiState.value.siteLivePreviewUrl)
+            assertTrue(fakeServer.publishedHtml?.contains("Pro Vitality+") == true)
+            assertTrue(fakeServer.isRunning)
+
+            // Open published site inside OMISSI Web
+            vm.openPublishedSiteInWebApp()
+            assertEquals(PhoneAppId.WEB_APP, vm.uiState.value.activeApp)
+            assertEquals("http://127.0.0.1:8787/site", vm.uiState.value.webLaunchUrl)
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun antiTheft_registerGps_syncsCloud_and_handlesRemoteAlarmAndLostMode() {
+        val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val fakeRepo = FakeCloudSync()
+            val fakeStore = FakeAntiTheftStore()
+            val fakeLoc = FakeLocationProvider(
+                hasPermission = true,
+                gpsEnabled = true,
+                nextFix = com.example.antitheft.CapturedGpsFix(
+                    latitude = 5.3489,
+                    longitude = -4.0273,
+                    accuracyMeters = 12f,
+                    source = "GPS",
+                    timestampMs = 1_700_000_000_000L,
+                ),
+            )
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = fakeRepo,
+                            currentUserId = "uid_lacina",
+                            currentUserEmail = "lacina@example.com",
+                            currentUserDisplayName = "Lacina",
+                            updateChecker = null,
+                            ioDispatcher = dispatcher,
+                            localAntiTheftStore = fakeStore,
+                            locationProvider = fakeLoc,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+
+            vm.saveCurrentDeviceAntiTheftConfig(
+                deviceName = "Honor CMA-AN00",
+                lostMessage = "Téléphone perdu à Abidjan. Appelez le propriétaire.",
+                emergencyPhone = "+225 07 00 00 01",
+            )
+            vm.registerOrRefreshAntiTheftGps(enableProtection = true)
+
+            assertTrue(vm.uiState.value.currentAntiTheftProtectionEnabled)
+            assertEquals(1, fakeRepo.protectedDevicesFlow.value.size)
+            val savedDoc = fakeRepo.protectedDevicesFlow.value.first()
+            assertEquals("Honor CMA-AN00", savedDoc.deviceName)
+            assertEquals(5.3489, savedDoc.latitude, 0.0001)
+            assertEquals(1, vm.uiState.value.selectedDevicePings.size)
+
+            // Simulate remote trigger from a second device on the same Google account
+            fakeRepo.protectedDevicesFlow.value = listOf(
+                savedDoc.copy(ringAlarm = true, lostMode = true),
+            )
+            assertTrue(vm.uiState.value.isLocalAntiTheftAlarmActive)
+            assertTrue(vm.uiState.value.isLocalLostModeActive)
+
+            // Owner stops alarm & unlocks Lost Mode
+            vm.unlockLocalLostMode()
+            assertFalse(vm.uiState.value.isLocalAntiTheftAlarmActive)
+            assertFalse(vm.uiState.value.isLocalLostModeActive)
+            assertFalse(fakeRepo.protectedDevicesFlow.value.first().lostMode)
+
+            // Delete device removes it and disables local protection
+            vm.deleteProtectedDevice(savedDoc.id)
+            assertTrue(fakeRepo.protectedDevicesFlow.value.isEmpty())
+            assertFalse(vm.uiState.value.currentAntiTheftProtectionEnabled)
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun antiTheft_withoutPermission_showsGuidanceWithoutFakingCoordinates() {
+        val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        kotlinx.coroutines.Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val fakeRepo = FakeCloudSync()
+            val fakeStore = FakeAntiTheftStore()
+            val fakeLoc = FakeLocationProvider(
+                hasPermission = false,
+                gpsEnabled = true,
+                nextFix = null,
+            )
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        return PhoneViewModel(
+                            cloudRepository = fakeRepo,
+                            currentUserId = "uid_lacina",
+                            currentUserEmail = "lacina@example.com",
+                            updateChecker = null,
+                            ioDispatcher = dispatcher,
+                            localAntiTheftStore = fakeStore,
+                            locationProvider = fakeLoc,
+                        ) as T
+                    }
+                },
+            )
+            val vm = provider[PhoneViewModel::class.java]
+
+            vm.registerOrRefreshAntiTheftGps(enableProtection = true)
+            assertFalse(vm.uiState.value.currentAntiTheftProtectionEnabled)
+            assertTrue(fakeRepo.protectedDevicesFlow.value.isEmpty())
+            assertTrue(vm.uiState.value.antiTheftStatusMessage?.contains("permission", ignoreCase = true) == true)
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
 }
 
 private class FakeHardwareBridge : com.example.device.DeviceHardwareBridge {
@@ -1137,6 +1332,19 @@ private class FakeCloudSync(
     override fun observeShopOrders(userId: String) =
         kotlinx.coroutines.flow.emptyFlow<List<com.example.cloud.OmissiShopOrderDoc>>()
 
+    var savedSiteProject: com.example.ui.phone.WebsiteProject? = null
+    var savedSiteHighlightsJson: String = "[]"
+    val protectedDevicesFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.example.cloud.OmissiProtectedDeviceDoc>>(emptyList())
+    private val pingsByDevice = mutableMapOf<String, kotlinx.coroutines.flow.MutableStateFlow<List<com.example.cloud.OmissiDevicePingDoc>>>()
+
+    override fun observeSiteProject(userId: String) =
+        kotlinx.coroutines.flow.emptyFlow<com.example.cloud.OmissiSiteProjectDoc?>()
+
+    override fun observeProtectedDevices(userId: String) = protectedDevicesFlow
+
+    override fun observeDevicePings(userId: String, deviceId: String) =
+        pingsByDevice.getOrPut(deviceId) { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }
+
     override suspend fun ensureInitialWorkspace(
         userId: String,
         displayName: String?,
@@ -1292,6 +1500,159 @@ private class FakeCloudSync(
     override suspend fun deleteShopOrder(userId: String, orderId: String): Result<Unit> {
         savedOrders.removeAll { it.id == orderId }
         return Result.success(Unit)
+    }
+
+    override suspend fun upsertSiteProject(
+        userId: String,
+        project: com.example.ui.phone.WebsiteProject,
+        highlightsJson: String,
+    ): Result<Unit> {
+        savedSiteProject = project
+        savedSiteHighlightsJson = highlightsJson
+        return Result.success(Unit)
+    }
+
+    override suspend fun upsertProtectedDevice(
+        userId: String,
+        device: com.example.antitheft.ProtectedDevice,
+    ): Result<Unit> {
+        val doc = com.example.cloud.OmissiProtectedDeviceDoc(
+            id = device.id,
+            userId = userId,
+            deviceName = device.deviceName,
+            modelLabel = device.modelLabel,
+            protectionEnabled = device.protectionEnabled,
+            lostMode = device.lostMode,
+            lostMessage = device.lostMessage,
+            emergencyPhone = device.emergencyPhone,
+            ringAlarm = device.ringAlarm,
+            latitude = device.latitude,
+            longitude = device.longitude,
+            accuracyMeters = device.accuracyMeters.toDouble(),
+            batteryLevel = device.batteryLevel,
+            charging = device.charging,
+            networkType = device.networkType,
+            lastSeenLabel = device.lastSeenLabel,
+        )
+        protectedDevicesFlow.value = listOf(doc) + protectedDevicesFlow.value.filterNot { it.id == device.id }
+        return Result.success(Unit)
+    }
+
+    override suspend fun updateProtectedDeviceFlags(
+        userId: String,
+        deviceId: String,
+        fields: Map<String, Any>,
+    ): Result<Unit> {
+        protectedDevicesFlow.value = protectedDevicesFlow.value.map { doc ->
+            if (doc.id != deviceId) {
+                doc
+            } else {
+                doc.copy(
+                    deviceName = (fields["deviceName"] as? String) ?: doc.deviceName,
+                    protectionEnabled = (fields["protectionEnabled"] as? Boolean) ?: doc.protectionEnabled,
+                    lostMode = (fields["lostMode"] as? Boolean) ?: doc.lostMode,
+                    lostMessage = (fields["lostMessage"] as? String) ?: doc.lostMessage,
+                    emergencyPhone = (fields["emergencyPhone"] as? String) ?: doc.emergencyPhone,
+                    ringAlarm = (fields["ringAlarm"] as? Boolean) ?: doc.ringAlarm,
+                )
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun recordDevicePing(
+        userId: String,
+        deviceId: String,
+        ping: com.example.antitheft.DeviceLocationPing,
+    ): Result<Unit> {
+        val flow = pingsByDevice.getOrPut(deviceId) { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }
+        val doc = com.example.cloud.OmissiDevicePingDoc(
+            id = ping.id,
+            userId = userId,
+            latitude = ping.latitude,
+            longitude = ping.longitude,
+            accuracyMeters = ping.accuracyMeters.toDouble(),
+            batteryLevel = ping.batteryLevel,
+            charging = ping.charging,
+            networkType = ping.networkType,
+            source = ping.source,
+            recordedLabel = ping.recordedLabel,
+        )
+        flow.value = listOf(doc) + flow.value
+        return Result.success(Unit)
+    }
+
+    override suspend fun deleteProtectedDevice(
+        userId: String,
+        deviceId: String,
+    ): Result<Unit> {
+        protectedDevicesFlow.value = protectedDevicesFlow.value.filterNot { it.id == deviceId }
+        pingsByDevice.remove(deviceId)
+        return Result.success(Unit)
+    }
+}
+
+private class FakeAntiTheftStore(
+    private var config: com.example.antitheft.LocalAntiTheftConfig = com.example.antitheft.LocalAntiTheftConfig(
+        deviceId = "dev_test_01",
+        deviceName = "Téléphone Test",
+    ),
+) : com.example.antitheft.LocalAntiTheftStore {
+    private var pings: List<com.example.antitheft.DeviceLocationPing> = emptyList()
+    override fun getOrCreateDeviceId() = config.deviceId
+    override fun loadConfig(defaultDeviceName: String) = config
+    override fun saveConfig(config: com.example.antitheft.LocalAntiTheftConfig) {
+        this.config = config
+    }
+    override fun loadLocalPings() = pings
+    override fun saveLocalPings(pings: List<com.example.antitheft.DeviceLocationPing>) {
+        this.pings = pings
+    }
+}
+
+private class FakeLocationProvider(
+    var hasPermission: Boolean = true,
+    var gpsEnabled: Boolean = true,
+    var nextFix: com.example.antitheft.CapturedGpsFix? = null,
+) : com.example.antitheft.AntiTheftLocationProvider {
+    override fun hasLocationPermission() = hasPermission
+    override fun isLocationEnabled() = gpsEnabled
+    override suspend fun captureCurrentLocation(): Result<com.example.antitheft.CapturedGpsFix> {
+        val fix = nextFix ?: return Result.failure(IllegalStateException("Pas de signal GPS"))
+        return Result.success(fix)
+    }
+    override fun currentNetworkType() = "Wi-Fi"
+    override fun openLocationSettings() {}
+    override fun openInExternalMaps(latitude: Double, longitude: Double, label: String) = true
+    override fun shareLocationText(summary: String) = true
+    override fun dialEmergencyNumber(phone: String) = phone.isNotBlank()
+}
+
+private class FakeSiteStore : com.example.web.LocalSiteStore {
+    var saved: com.example.ui.phone.WebsiteProject? = null
+    override fun loadSite() = saved
+    override fun saveSite(project: com.example.ui.phone.WebsiteProject) {
+        saved = project
+    }
+}
+
+private class FakeEmbeddedServerController : com.example.cloud.LocalEmbeddedServerController {
+    override var isRunning: Boolean = false
+    override var boundPort: Int = 8787
+    var publishedHtml: String? = null
+
+    override fun ensureRunningForUrl(serverUrl: String, authToken: String): Boolean {
+        isRunning = true
+        return true
+    }
+
+    override fun publishStaticWebsite(html: String): Boolean {
+        publishedHtml = html
+        return true
+    }
+
+    override fun stop() {
+        isRunning = false
     }
 }
 

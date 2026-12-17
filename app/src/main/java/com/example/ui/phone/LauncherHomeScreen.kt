@@ -99,9 +99,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 
 private val HOME_FAVORITE_APPS = listOf(
+    PhoneAppId.ANTI_THEFT,
     PhoneAppId.SHOP,
+    PhoneAppId.SITE_BUILDER,
     PhoneAppId.CAMERA,
-    PhoneAppId.RECORDER,
     PhoneAppId.CLOUD,
     PhoneAppId.FILES,
     PhoneAppId.STORE,
@@ -110,17 +111,19 @@ private val HOME_FAVORITE_APPS = listOf(
 )
 
 private val WORK_SPACE_APPS = listOf(
+    PhoneAppId.ANTI_THEFT,
     PhoneAppId.SHOP,
+    PhoneAppId.SITE_BUILDER,
     PhoneAppId.CLOUD,
     PhoneAppId.FILES,
     PhoneAppId.CONTACTS,
     PhoneAppId.TASKS,
-    PhoneAppId.NOTES,
     PhoneAppId.WEB_APP,
     PhoneAppId.SETTINGS,
 )
 
 private val PRIVATE_SPACE_APPS = listOf(
+    PhoneAppId.ANTI_THEFT,
     PhoneAppId.VAULT,
     PhoneAppId.GALLERY,
     PhoneAppId.NOTES,
@@ -137,6 +140,7 @@ private enum class DrawerCategory(val label: String) {
 }
 
 private val SYSTEM_APP_IDS = setOf(
+    PhoneAppId.ANTI_THEFT,
     PhoneAppId.SETTINGS,
     PhoneAppId.MEMORY,
     PhoneAppId.CLOUD,

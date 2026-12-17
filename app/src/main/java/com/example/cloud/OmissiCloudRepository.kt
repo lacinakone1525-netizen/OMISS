@@ -161,6 +161,81 @@ class OmissiCloudRepository(
     override fun observeShopOrders(userId: String): Flow<List<OmissiShopOrderDoc>> =
         observeSubcollection(userId, "shopOrders", OmissiShopOrderDoc::class.java)
 
+    override fun observeSiteProject(userId: String): Flow<OmissiSiteProjectDoc?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/siteProjects/$SITE_PROJECT_DOC_ID"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("siteProjects").document(SITE_PROJECT_DOC_ID)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        snapshot.toObject(
+                            OmissiSiteProjectDoc::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw OmissiCloudSyncException(
+                        "[${OperationType.GET.value} $path] ${(firestoreError ?: error).localizedMessage ?: "Lecture site web impossible"}",
+                        error,
+                    )
+                },
+        )
+    }
+
+    override fun observeProtectedDevices(userId: String): Flow<List<OmissiProtectedDeviceDoc>> =
+        observeSubcollection(userId, "protectedDevices", OmissiProtectedDeviceDoc::class.java)
+
+    override fun observeDevicePings(
+        userId: String,
+        deviceId: String,
+    ): Flow<List<OmissiDevicePingDoc>> = flow {
+        val uid = requireUserId(userId)
+        if (!isValidDocId(deviceId)) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$uid/protectedDevices/$deviceId/pings"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("protectedDevices").document(deviceId)
+                .collection("pings")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        OmissiDevicePingDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw OmissiCloudSyncException(
+                        "[${OperationType.LIST.value} $path] ${(firestoreError ?: error).localizedMessage ?: "Lecture positions GPS impossible"}",
+                        error,
+                    )
+                },
+        )
+    }
+
     private fun <T : Any> observeSubcollection(
         userId: String,
         subcollection: String,
@@ -1015,6 +1090,199 @@ class OmissiCloudRepository(
         )
     }
 
+    override suspend fun upsertSiteProject(
+        userId: String,
+        project: com.example.ui.phone.WebsiteProject,
+        highlightsJson: String,
+    ): Result<Unit> {
+        val path = "users/$userId/siteProjects/$SITE_PROJECT_DOC_ID"
+        var op = OperationType.UPDATE
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = db.collection("users").document(uid)
+                .collection("siteProjects").document(SITE_PROJECT_DOC_ID)
+            val snap = docRef.get().await()
+            val updateFields = mapOf(
+                "siteName" to project.siteName.trim().ifBlank { "Mon Site Web" }.take(100),
+                "templateType" to project.templateType.code,
+                "headline" to project.headline.trim().ifBlank { "Bienvenue sur mon site" }.take(140),
+                "subheadline" to project.subheadline.trim().take(400),
+                "aboutText" to project.aboutText.trim().take(1200),
+                "ctaLabel" to project.ctaLabel.trim().ifBlank { "Me contacter" }.take(60),
+                "whatsappPhone" to project.whatsappPhone.trim().take(32),
+                "contactEmail" to project.contactEmail.trim().take(100),
+                "cityCountry" to project.cityCountry.trim().take(80),
+                "themePreset" to project.themePreset.code,
+                "highlightsJson" to highlightsJson.take(4000),
+                "includeNeoLifeCatalog" to project.includeNeoLifeCatalog,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (!snap.exists()) {
+                op = OperationType.CREATE
+                docRef.set(
+                    updateFields + mapOf(
+                        "userId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            } else {
+                docRef.update(updateFields).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, op, path))
+        }
+    }
+
+    override suspend fun upsertProtectedDevice(
+        userId: String,
+        device: com.example.antitheft.ProtectedDevice,
+    ): Result<Unit> {
+        val path = "users/$userId/protectedDevices/${device.id}"
+        var op = OperationType.UPDATE
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(device.id)) { "Identifiant appareil invalide" }
+            val docRef = db.collection("users").document(uid)
+                .collection("protectedDevices").document(device.id)
+            val snap = docRef.get().await()
+            val updateFields = mapOf(
+                "deviceName" to device.deviceName.trim().ifBlank { "Téléphone OMISSI" }.take(80),
+                "modelLabel" to device.modelLabel.trim().take(80),
+                "protectionEnabled" to device.protectionEnabled,
+                "lostMode" to device.lostMode,
+                "lostMessage" to device.lostMessage.trim().take(240),
+                "emergencyPhone" to device.emergencyPhone.trim().take(32),
+                "ringAlarm" to device.ringAlarm,
+                "latitude" to device.latitude.coerceIn(-90.0, 90.0),
+                "longitude" to device.longitude.coerceIn(-180.0, 180.0),
+                "accuracyMeters" to device.accuracyMeters.toDouble().coerceIn(0.0, 100000.0),
+                "batteryLevel" to device.batteryLevel.coerceIn(0, 100),
+                "charging" to device.charging,
+                "networkType" to device.networkType.trim().take(40),
+                "lastSeenLabel" to device.lastSeenLabel.trim().take(64),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (!snap.exists()) {
+                op = OperationType.CREATE
+                docRef.set(
+                    updateFields + mapOf(
+                        "userId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            } else {
+                docRef.update(updateFields).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, op, path))
+        }
+    }
+
+    override suspend fun updateProtectedDeviceFlags(
+        userId: String,
+        deviceId: String,
+        fields: Map<String, Any>,
+    ): Result<Unit> {
+        val path = "users/$userId/protectedDevices/$deviceId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(deviceId)) { "Identifiant appareil invalide" }
+            val allowed = fields.filterKeys {
+                it in setOf(
+                    "deviceName",
+                    "protectionEnabled",
+                    "lostMode",
+                    "lostMessage",
+                    "emergencyPhone",
+                    "ringAlarm",
+                    "latitude",
+                    "longitude",
+                    "accuracyMeters",
+                    "batteryLevel",
+                    "charging",
+                    "networkType",
+                    "lastSeenLabel",
+                )
+            }
+            if (allowed.isEmpty()) return Result.success(Unit)
+            db.collection("users").document(uid)
+                .collection("protectedDevices").document(deviceId)
+                .update(allowed + ("updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.UPDATE, path))
+        }
+    }
+
+    override suspend fun recordDevicePing(
+        userId: String,
+        deviceId: String,
+        ping: com.example.antitheft.DeviceLocationPing,
+    ): Result<Unit> {
+        val path = "users/$userId/protectedDevices/$deviceId/pings/${ping.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(deviceId) && isValidDocId(ping.id)) { "Identifiant GPS invalide" }
+            db.collection("users").document(uid)
+                .collection("protectedDevices").document(deviceId)
+                .collection("pings").document(ping.id)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "latitude" to ping.latitude.coerceIn(-90.0, 90.0),
+                        "longitude" to ping.longitude.coerceIn(-180.0, 180.0),
+                        "accuracyMeters" to ping.accuracyMeters.toDouble().coerceIn(0.0, 100000.0),
+                        "batteryLevel" to ping.batteryLevel.coerceIn(0, 100),
+                        "charging" to ping.charging,
+                        "networkType" to ping.networkType.trim().take(40),
+                        "source" to ping.source.trim().take(40),
+                        "recordedLabel" to ping.recordedLabel.trim().take(64),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.CREATE, path))
+        }
+    }
+
+    override suspend fun deleteProtectedDevice(
+        userId: String,
+        deviceId: String,
+    ): Result<Unit> {
+        val path = "users/$userId/protectedDevices/$deviceId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidDocId(deviceId)) { "Identifiant appareil invalide" }
+            val deviceRef = db.collection("users").document(uid)
+                .collection("protectedDevices").document(deviceId)
+            val pingsSnap = deviceRef.collection("pings").get().await()
+            pingsSnap.documents.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            deviceRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(contextualError(e, OperationType.DELETE, path))
+        }
+    }
+
     private fun generateDropCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val random = SecureRandom()
@@ -1034,6 +1302,7 @@ class OmissiCloudRepository(
         val ALLOWED_SHOP_CURRENCIES = setOf("FCFA", "EUR", "USD")
         val ALLOWED_ORDER_STATUSES = setOf("PENDING", "CONFIRMED", "DELIVERED")
         const val SHOP_PROFILE_DOC_ID = "profile"
+        const val SITE_PROJECT_DOC_ID = "main_site"
         const val PERSONAL_CLOUD_CHUNK_BYTES = 400_000
         const val MAX_PERSONAL_CLOUD_BYTES = 5_242_880
         const val MAX_PERSONAL_CLOUD_CHUNKS = 16

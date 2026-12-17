@@ -28,6 +28,8 @@ enum class PhoneAppId(
     HARDWARE("Matériel & OS"),
     STORE("Play Store"),
     SHOP("Boutique"),
+    SITE_BUILDER("Créateur Web"),
+    ANTI_THEFT("Anti-Vol"),
     WEB_APP("OMISSI Web"),
 }
 
@@ -427,6 +429,141 @@ object SampleNeoLifeData {
     )
 }
 
+enum class SiteTemplateType(
+    val code: String,
+    val label: String,
+    val summary: String,
+) {
+    NEOLIFE_SHOP("NEOLIFE_SHOP", "Boutique Bien-être", "Vitrine + catalogue NeoLife et panier WhatsApp"),
+    BUSINESS("BUSINESS", "Entreprise & Services", "Site vitrine professionnel avec offres et contact"),
+    PORTFOLIO("PORTFOLIO", "Portfolio / CV Pro", "Présentation personnelle, réalisations et contact"),
+    LINK_BIO("LINK_BIO", "Page Liens / Carte", "Page rapide mobile pour réseaux et WhatsApp"),
+}
+
+enum class SiteThemePreset(
+    val code: String,
+    val label: String,
+    val primaryHex: String,
+    val darkHex: String,
+    val accentHex: String,
+    val primaryColor: Color,
+) {
+    EMERALD("EMERALD", "Émeraude Santé", "#059669", "#064E3B", "#FDE68A", Color(0xFF059669)),
+    MIDNIGHT_GOLD("MIDNIGHT_GOLD", "Nuit & Or", "#1E1B4B", "#0F172A", "#F59E0B", Color(0xFFF59E0B)),
+    ROYAL_BLUE("ROYAL_BLUE", "Bleu Horizon", "#2563EB", "#1E3A8A", "#38BDF8", Color(0xFF2563EB)),
+    TERRACOTTA("TERRACOTTA", "Terre & Soleil", "#EA580C", "#7C2D12", "#FDBA74", Color(0xFFEA580C)),
+}
+
+data class SiteHighlight(
+    val id: String,
+    val title: String,
+    val description: String,
+    val priceTag: String = "",
+)
+
+data class WebsiteProject(
+    val id: String = "main_site",
+    val siteName: String = "Vitalité & Bien-être",
+    val templateType: SiteTemplateType = SiteTemplateType.NEOLIFE_SHOP,
+    val headline: String = "Votre vitalité cellulaire & bien-être au naturel",
+    val subheadline: String = "Conseils personnalisés, compléments nutritionnels NeoLife et livraison rapide.",
+    val aboutText: String = "Distributeur Indépendant NeoLife International. Nous accompagnons chaque client avec des solutions nutritionnelles fiables et un suivi sur mesure.",
+    val ctaLabel: String = "Commander sur WhatsApp",
+    val whatsappPhone: String = "",
+    val contactEmail: String = "",
+    val cityCountry: String = "Abidjan, Côte d'Ivoire",
+    val themePreset: SiteThemePreset = SiteThemePreset.EMERALD,
+    val highlights: List<SiteHighlight> = emptyList(),
+    val includeNeoLifeCatalog: Boolean = true,
+)
+
+object SampleWebsiteData {
+    fun presetFor(
+        template: SiteTemplateType,
+        ownerName: String = "KONE LACINA",
+        whatsappPhone: String = "",
+        email: String = "",
+    ): WebsiteProject = when (template) {
+        SiteTemplateType.NEOLIFE_SHOP -> WebsiteProject(
+            siteName = "Boutique Santé • $ownerName",
+            templateType = SiteTemplateType.NEOLIFE_SHOP,
+            headline = "Compléments NeoLife pour votre énergie quotidienne",
+            subheadline = "Distributeur Indépendant NeoLife International — commandez vos produits en ligne simplement.",
+            aboutText = "Nous sélectionnons les essentiels nutritionnels NeoLife (Tre-en-en, Pro Vitality+, Salmon Oil Plus, Carotenoid Complex) avec conseil personnalisé et livraison locale.",
+            ctaLabel = "Commander sur WhatsApp",
+            whatsappPhone = whatsappPhone,
+            contactEmail = email,
+            cityCountry = "Abidjan, Côte d'Ivoire",
+            themePreset = SiteThemePreset.EMERALD,
+            highlights = listOf(
+                SiteHighlight("h1", "Conseil Personnalisé", "Accompagnement adapté à vos objectifs d'énergie et d'immunité.", "Gratuit"),
+                SiteHighlight("h2", "Produits Authentiques", "Approvisionnement direct réseau Distributeur Indépendant NeoLife.", "Certifié"),
+                SiteHighlight("h3", "Livraison Rapide", "Expédition ou remise en main propre avec suivi WhatsApp.", "24–48h"),
+            ),
+            includeNeoLifeCatalog = true,
+        )
+
+        SiteTemplateType.BUSINESS -> WebsiteProject(
+            siteName = "$ownerName Solutions",
+            templateType = SiteTemplateType.BUSINESS,
+            headline = "Des services fiables et rapides pour votre activité",
+            subheadline = "Accompagnement sur mesure, qualité professionnelle et devis gratuit en quelques minutes.",
+            aboutText = "Fondée par $ownerName, notre activité accompagne particuliers et entreprises avec transparence, réactivité et sérieux.",
+            ctaLabel = "Demander un devis WhatsApp",
+            whatsappPhone = whatsappPhone,
+            contactEmail = email,
+            cityCountry = "Abidjan, Côte d'Ivoire",
+            themePreset = SiteThemePreset.ROYAL_BLUE,
+            highlights = listOf(
+                SiteHighlight("b1", "Pack Démarrage", "Audit complet et mise en place initiale de votre projet.", "25 000 FCFA"),
+                SiteHighlight("b2", "Accompagnement Pro", "Suivi hebdomadaire prioritaire et support dédié.", "50 000 FCFA"),
+                SiteHighlight("b3", "Formation Express", "Prise en main complète en séance individuelle.", "15 000 FCFA"),
+            ),
+            includeNeoLifeCatalog = false,
+        )
+
+        SiteTemplateType.PORTFOLIO -> WebsiteProject(
+            siteName = ownerName,
+            templateType = SiteTemplateType.PORTFOLIO,
+            headline = "Bonjour, je suis $ownerName — Créateur & Consultant",
+            subheadline = "J'aide mes clients à concrétiser leurs projets numériques et commerciaux.",
+            aboutText = "Passionné par l'innovation et le service client, je conçois des solutions pratiques, mobiles et accessibles à tous.",
+            ctaLabel = "Me contacter",
+            whatsappPhone = whatsappPhone,
+            contactEmail = email,
+            cityCountry = "Côte d'Ivoire",
+            themePreset = SiteThemePreset.MIDNIGHT_GOLD,
+            highlights = listOf(
+                SiteHighlight("p1", "Développement & Digital", "Création d'applications et vitrines web modernes.", "Portfolio"),
+                SiteHighlight("p2", "Distribution & Conseil", "Développement commercial et suivi clientèle.", "Expérience"),
+                SiteHighlight("p3", "Disponibilité", "Intervention à distance ou sur site selon vos besoins.", "Ouvert"),
+            ),
+            includeNeoLifeCatalog = false,
+        )
+
+        SiteTemplateType.LINK_BIO -> WebsiteProject(
+            siteName = "@${ownerName.lowercase().replace(" ", "")}",
+            templateType = SiteTemplateType.LINK_BIO,
+            headline = "$ownerName • Tous mes liens officiels",
+            subheadline = "Retrouvez ma boutique en ligne, mes coordonnées directes et mes services en un seul endroit.",
+            aboutText = "Cliquez sur l'un des boutons ci-dessous pour discuter directement ou découvrir mes offres du moment.",
+            ctaLabel = "Discuter sur WhatsApp",
+            whatsappPhone = whatsappPhone,
+            contactEmail = email,
+            cityCountry = "En ligne",
+            themePreset = SiteThemePreset.TERRACOTTA,
+            highlights = listOf(
+                SiteHighlight("l1", "Boutique Compléments", "Découvrir ma sélection NeoLife du moment.", "Ouvrir"),
+                SiteHighlight("l2", "Rendez-vous Conseil", "Réserver un échange rapide de 15 minutes.", "WhatsApp"),
+                SiteHighlight("l3", "Devenir Partenaire", "Informations sur l'activité de distributeur indépendant.", "Infos"),
+            ),
+            includeNeoLifeCatalog = false,
+        )
+    }
+
+    val defaultSite = presetFor(SiteTemplateType.NEOLIFE_SHOP)
+}
+
 data class PhoneUiState(
     val activeApp: PhoneAppId? = null,
     val activeSpace: PhoneSpace = PhoneSpace.PERSONAL,
@@ -550,6 +687,26 @@ data class PhoneUiState(
     val shopCartQuantities: Map<String, Int> = emptyMap(),
     val shopOrders: List<ShopOrder> = emptyList(),
     val shopStatusMessage: String? = null,
+    // Créateur de Site Web OMISSI
+    val websiteProject: WebsiteProject = SampleWebsiteData.defaultSite,
+    val siteLivePreviewUrl: String? = null,
+    val siteStatusMessage: String? = null,
+    // Protéger Mon Téléphone (Anti-Vol)
+    val currentAntiTheftDeviceId: String = "",
+    val currentAntiTheftDeviceName: String = "Mon Téléphone",
+    val currentAntiTheftProtectionEnabled: Boolean = false,
+    val currentAntiTheftLostMode: Boolean = false,
+    val currentAntiTheftLostMessage: String = com.example.antitheft.LocalAntiTheftConfig.DEFAULT_LOST_MESSAGE,
+    val currentAntiTheftEmergencyPhone: String = "",
+    val isLocalAntiTheftAlarmActive: Boolean = false,
+    val isLocalLostModeActive: Boolean = false,
+    val isAntiTheftCapturingLocation: Boolean = false,
+    val hasAntiTheftLocationPermission: Boolean = false,
+    val isAntiTheftLocationEnabled: Boolean = false,
+    val protectedDevices: List<com.example.antitheft.ProtectedDevice> = emptyList(),
+    val selectedTrackedDeviceId: String? = null,
+    val selectedDevicePings: List<com.example.antitheft.DeviceLocationPing> = emptyList(),
+    val antiTheftStatusMessage: String? = null,
 )
 
 object SamplePhoneData {

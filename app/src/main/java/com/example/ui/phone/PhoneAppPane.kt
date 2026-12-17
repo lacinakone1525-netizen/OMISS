@@ -267,7 +267,40 @@ fun PhoneAppPane(
             onRestoreDefaults = viewModel::restoreDefaultNeoLifeCatalog,
             onSaveProfile = viewModel::saveDistributorProfile,
             onOpenOfficialPortal = viewModel::openWebPortalUrl,
+            onOpenWebsiteBuilder = { viewModel.openApp(PhoneAppId.SITE_BUILDER) },
             onDismissStatus = viewModel::dismissShopStatusMessage,
+            modifier = modifier,
+        )
+
+        PhoneAppId.SITE_BUILDER -> WebsiteBuilderScreen(
+            uiState = uiState,
+            onApplyTemplate = viewModel::applySiteTemplate,
+            onSaveProject = viewModel::saveWebsiteProject,
+            onAddHighlight = viewModel::addSiteHighlight,
+            onRemoveHighlight = viewModel::removeSiteHighlight,
+            onSyncWithNeoLifeShop = viewModel::syncWebsiteWithNeoLifeShop,
+            onPublishLocally = viewModel::publishWebsiteLocally,
+            onOpenPublishedInWebApp = viewModel::openPublishedSiteInWebApp,
+            onOpenExternalPortal = viewModel::openWebPortalUrl,
+            onDismissStatus = viewModel::dismissSiteStatusMessage,
+            modifier = modifier,
+        )
+
+        PhoneAppId.ANTI_THEFT -> AntiTheftScreen(
+            uiState = uiState,
+            onRefreshPermissions = viewModel::refreshAntiTheftPermissions,
+            onToggleProtection = viewModel::toggleCurrentDeviceProtection,
+            onRegisterOrRefreshGps = { viewModel.registerOrRefreshAntiTheftGps(enableProtection = true) },
+            onSaveConfig = viewModel::saveCurrentDeviceAntiTheftConfig,
+            onOpenLocationSettings = viewModel::openAntiTheftLocationSettings,
+            onSelectTrackedDevice = viewModel::selectTrackedDevice,
+            onSetRemoteLostMode = { id, enabled -> viewModel.setRemoteLostMode(id, enabled) },
+            onSetRemoteRingAlarm = viewModel::setRemoteRingAlarm,
+            onDeleteDevice = viewModel::deleteProtectedDevice,
+            onOpenInMaps = viewModel::openTrackedDeviceInMaps,
+            onShareLocation = viewModel::shareTrackedDeviceLocation,
+            onDialImeiHelper = viewModel::dialEmergencyContact,
+            onDismissStatus = viewModel::dismissAntiTheftStatus,
             modifier = modifier,
         )
 

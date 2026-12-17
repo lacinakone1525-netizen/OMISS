@@ -49,4 +49,9 @@
     <string name="permission_camera_desc">Autorisez la caméra pour prendre de vraies photos et utiliser le viseur HDR OMISSI.</string>
     <string name="permission_mic_title">Accès Microphone requis</string>
     <string name="permission_mic_desc">Autorisez le microphone pour enregistrer des mémos vocaux et dicter du texte.</string>
+    <string name="permission_location_title">Localisation GPS requise</string>
+    <string name="permission_location_desc">Autorisez la localisation pour enregistrer la position de votre propre téléphone sur votre compte OMISSI et le retrouver en cas de perte ou de vol.</string>
+    <string name="antitheft_app_title">Anti-Vol • Protéger Mon Téléphone</string>
+    <string name="antitheft_lost_mode_banner">MODE PERDU ACTIVÉ</string>
+    <string name="antitheft_alarm_banner">ALARME ANTI-VOL ACTIVE</string>
 </resources>

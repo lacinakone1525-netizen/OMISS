@@ -22,6 +22,9 @@ import com.example.shop.LocalShopStore
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateStatus
 import com.example.update.GitHubReleaseUpdateChecker
+import com.example.web.LocalSiteStore
+import com.example.web.WebsiteHtmlGenerator
+import com.example.web.WebsiteSerialization
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -154,13 +157,41 @@ class PhoneViewModel(
     private val selfHostedClient: SelfHostedCloudClient? = HttpSelfHostedCloudClient(),
     private val embeddedServerController: LocalEmbeddedServerController? = null,
     private val localShopStore: LocalShopStore? = null,
+    private val localSiteStore: LocalSiteStore? = null,
+    private val localAntiTheftStore: com.example.antitheft.LocalAntiTheftStore? = null,
+    private val locationProvider: com.example.antitheft.AntiTheftLocationProvider? = null,
 ) : ViewModel() {
 
     private val initialPinConfig = localPinStore?.loadPinConfig()
         ?.takeIf { it.configured && it.pin.length == 4 && it.pin.all(Char::isDigit) }
     private val initialInstalledVirtualApps = localVirtualAppStore?.loadApps().orEmpty()
     private val initialShopState = localShopStore?.loadState()
+    private val initialSiteOwnerName = initialShopState?.profile?.distributorName?.takeIf { it.isNotBlank() }
+        ?: currentUserDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: SampleNeoLifeData.defaultProfile.distributorName
+    private val initialWebsiteProject = localSiteStore?.loadSite() ?: SampleWebsiteData.presetFor(
+        template = SiteTemplateType.NEOLIFE_SHOP,
+        ownerName = initialSiteOwnerName,
+        whatsappPhone = initialShopState?.profile?.whatsappPhone.orEmpty(),
+        email = currentUserEmail.orEmpty(),
+    )
     private var currentCustomServerConfig: CustomServerConfig = customServerStore?.loadConfig() ?: CustomServerConfig()
+    private val defaultPhysicalModelName: String = runCatching {
+        listOfNotNull(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+            .distinct()
+            .joinToString(" ")
+    }.getOrDefault("").ifBlank { "Mon Téléphone OMISSI" }
+    private var currentAntiTheftConfig: com.example.antitheft.LocalAntiTheftConfig =
+        localAntiTheftStore?.loadConfig(defaultPhysicalModelName)
+            ?: com.example.antitheft.LocalAntiTheftConfig(
+                deviceId = "dev_local_omissi",
+                deviceName = defaultPhysicalModelName,
+            )
+    private var localAntiTheftPings: List<com.example.antitheft.DeviceLocationPing> =
+        localAntiTheftStore?.loadLocalPings().orEmpty()
+    private var cloudProtectedDevices: List<com.example.antitheft.ProtectedDevice> = emptyList()
 
     private val _uiState = MutableStateFlow(
         PhoneUiState(
@@ -178,6 +209,19 @@ class PhoneViewModel(
             ),
             shopProducts = initialShopState?.products ?: SampleNeoLifeData.defaultProducts,
             shopOrders = initialShopState?.orders.orEmpty(),
+            websiteProject = initialWebsiteProject,
+            currentAntiTheftDeviceId = currentAntiTheftConfig.deviceId,
+            currentAntiTheftDeviceName = currentAntiTheftConfig.deviceName,
+            currentAntiTheftProtectionEnabled = currentAntiTheftConfig.protectionEnabled,
+            currentAntiTheftLostMode = currentAntiTheftConfig.lostMode,
+            currentAntiTheftLostMessage = currentAntiTheftConfig.lostMessage,
+            currentAntiTheftEmergencyPhone = currentAntiTheftConfig.emergencyPhone,
+            isLocalLostModeActive = currentAntiTheftConfig.lostMode,
+            hasAntiTheftLocationPermission = locationProvider?.hasLocationPermission() ?: false,
+            isAntiTheftLocationEnabled = locationProvider?.isLocationEnabled() ?: false,
+            protectedDevices = buildLocalProtectedFallback(currentAntiTheftConfig),
+            selectedTrackedDeviceId = currentAntiTheftConfig.deviceId,
+            selectedDevicePings = localAntiTheftPings,
         ),
     )
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
@@ -187,6 +231,7 @@ class PhoneViewModel(
     private val dateFormat = SimpleDateFormat("EEEE d MMM", Locale.FRANCE)
     private var workspaceSeedJob: Job? = null
     private var shopSeedJob: Job? = null
+    private var pingsObserverJob: Job? = null
     private var latestCloudFiles: List<FileEntry> = emptyList()
     private var firebasePersonalCloudFiles: List<PersonalCloudFile> = emptyList()
     private var selfHostedCloudFiles: List<PersonalCloudFile> = emptyList()
@@ -200,6 +245,7 @@ class PhoneViewModel(
             startHardwareTelemetryLoop()
         }
         startCloudSync()
+        startAntiTheftHeartbeatLoop()
         if (currentCustomServerConfig.enabled && currentCustomServerConfig.serverUrl.isNotBlank()) {
             refreshSelfHostedCloud(silent = true)
         }
@@ -604,6 +650,105 @@ class PhoneViewModel(
                     }
                 localShopStore?.saveOrders(mapped)
                 _uiState.update { it.copy(shopOrders = mapped) }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeSiteProject(uid)
+            .onEach { doc ->
+                if (doc != null) {
+                    val template = enumValues<SiteTemplateType>()
+                        .firstOrNull { it.code == doc.templateType }
+                        ?: SiteTemplateType.NEOLIFE_SHOP
+                    val theme = enumValues<SiteThemePreset>()
+                        .firstOrNull { it.code == doc.themePreset }
+                        ?: SiteThemePreset.EMERALD
+                    val mapped = WebsiteProject(
+                        id = doc.id.ifBlank { "main_site" },
+                        siteName = doc.siteName.ifBlank { "Mon Site Web" },
+                        templateType = template,
+                        headline = doc.headline,
+                        subheadline = doc.subheadline,
+                        aboutText = doc.aboutText,
+                        ctaLabel = doc.ctaLabel.ifBlank { "Me contacter" },
+                        whatsappPhone = doc.whatsappPhone,
+                        contactEmail = doc.contactEmail,
+                        cityCountry = doc.cityCountry,
+                        themePreset = theme,
+                        highlights = WebsiteSerialization.parseHighlightsJson(doc.highlightsJson),
+                        includeNeoLifeCatalog = doc.includeNeoLifeCatalog,
+                    )
+                    localSiteStore?.saveSite(mapped)
+                    _uiState.update { it.copy(websiteProject = mapped) }
+                }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+
+        repo.observeProtectedDevices(uid)
+            .onEach { docs ->
+                val currentId = currentAntiTheftConfig.deviceId
+                val mapped = docs.map { doc ->
+                    val epochMs = doc.updatedAt?.toDate()?.time
+                        ?: doc.createdAt?.toDate()?.time
+                        ?: 0L
+                    com.example.antitheft.ProtectedDevice(
+                        id = doc.id,
+                        deviceName = doc.deviceName.ifBlank { "Téléphone OMISSI" },
+                        modelLabel = doc.modelLabel.ifBlank { "Android" },
+                        protectionEnabled = doc.protectionEnabled,
+                        lostMode = doc.lostMode,
+                        lostMessage = doc.lostMessage.ifBlank {
+                            com.example.antitheft.LocalAntiTheftConfig.DEFAULT_LOST_MESSAGE
+                        },
+                        emergencyPhone = doc.emergencyPhone,
+                        ringAlarm = doc.ringAlarm,
+                        latitude = doc.latitude,
+                        longitude = doc.longitude,
+                        accuracyMeters = doc.accuracyMeters.toFloat(),
+                        batteryLevel = doc.batteryLevel,
+                        charging = doc.charging,
+                        networkType = doc.networkType.ifBlank { "Inconnu" },
+                        lastSeenLabel = doc.lastSeenLabel.ifBlank { "À l'instant" },
+                        lastSeenEpochMs = epochMs,
+                        isCurrentDevice = doc.id == currentId,
+                    )
+                }.sortedWith(
+                    compareByDescending<com.example.antitheft.ProtectedDevice> { it.isCurrentDevice }
+                        .thenByDescending { it.lastSeenEpochMs },
+                )
+                cloudProtectedDevices = mapped
+                val currentRemote = mapped.firstOrNull { it.id == currentId }
+                if (currentRemote != null) {
+                    currentAntiTheftConfig = currentAntiTheftConfig.copy(
+                        deviceName = currentRemote.deviceName,
+                        protectionEnabled = currentRemote.protectionEnabled,
+                        lostMode = currentRemote.lostMode,
+                        lostMessage = currentRemote.lostMessage,
+                        emergencyPhone = currentRemote.emergencyPhone,
+                    )
+                    localAntiTheftStore?.saveConfig(currentAntiTheftConfig)
+                }
+                val prevSelected = _uiState.value.selectedTrackedDeviceId
+                val nextSelected = mapped.firstOrNull { it.id == prevSelected }?.id
+                    ?: mapped.firstOrNull()?.id
+                    ?: currentId
+                _uiState.update { state ->
+                    state.copy(
+                        protectedDevices = if (mapped.isNotEmpty()) mapped else buildLocalProtectedFallback(currentAntiTheftConfig),
+                        selectedTrackedDeviceId = nextSelected,
+                        currentAntiTheftDeviceName = currentAntiTheftConfig.deviceName,
+                        currentAntiTheftProtectionEnabled = currentAntiTheftConfig.protectionEnabled,
+                        currentAntiTheftLostMode = currentRemote?.lostMode ?: currentAntiTheftConfig.lostMode,
+                        currentAntiTheftLostMessage = currentRemote?.lostMessage ?: currentAntiTheftConfig.lostMessage,
+                        currentAntiTheftEmergencyPhone = currentRemote?.emergencyPhone ?: currentAntiTheftConfig.emergencyPhone,
+                        isLocalAntiTheftAlarmActive = currentRemote?.ringAlarm ?: false,
+                        isLocalLostModeActive = currentRemote?.lostMode ?: currentAntiTheftConfig.lostMode,
+                    )
+                }
+                if (nextSelected != prevSelected || pingsObserverJob == null) {
+                    observePingsForDevice(repo, uid, nextSelected)
+                }
             }
             .catch { error -> handleCloudFlowError(error) }
             .launchIn(viewModelScope)
@@ -3170,5 +3315,679 @@ class PhoneViewModel(
             )
         }
         launchCloudWrite { repo, uid -> repo.upsertShopProfile(uid, cleanProfile) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Créateur de Site Web OMISSI
+    // -------------------------------------------------------------------------
+
+    fun dismissSiteStatusMessage() {
+        _uiState.update { it.copy(siteStatusMessage = null) }
+    }
+
+    fun applySiteTemplate(template: SiteTemplateType) {
+        val current = _uiState.value
+        val owner = current.shopProfile.distributorName.ifBlank {
+            currentUserDisplayName?.trim()?.takeIf { it.isNotEmpty() } ?: "KONE LACINA"
+        }
+        val waPhone = current.websiteProject.whatsappPhone.ifBlank { current.shopProfile.whatsappPhone }
+        val email = current.websiteProject.contactEmail.ifBlank { currentUserEmail.orEmpty() }
+        val preset = SampleWebsiteData.presetFor(
+            template = template,
+            ownerName = owner,
+            whatsappPhone = waPhone,
+            email = email,
+        )
+        persistWebsiteProject(
+            project = preset,
+            statusMessage = "Modèle « ${template.label} » appliqué.",
+        )
+    }
+
+    fun saveWebsiteProject(project: WebsiteProject) {
+        val clean = sanitizeWebsiteProject(project)
+        persistWebsiteProject(
+            project = clean,
+            statusMessage = "Site « ${clean.siteName} » enregistré.",
+        )
+    }
+
+    fun addSiteHighlight(
+        title: String,
+        description: String,
+        priceTag: String,
+    ) {
+        val cleanTitle = title.trim().take(100)
+        if (cleanTitle.isEmpty()) {
+            _uiState.update { it.copy(siteStatusMessage = "Le titre du bloc est obligatoire.") }
+            return
+        }
+        val newBlock = SiteHighlight(
+            id = "hl_${System.currentTimeMillis()}",
+            title = cleanTitle,
+            description = description.trim().take(260),
+            priceTag = priceTag.trim().take(40),
+        )
+        val current = _uiState.value.websiteProject
+        val updated = current.copy(highlights = (current.highlights + newBlock).take(12))
+        persistWebsiteProject(
+            project = updated,
+            statusMessage = "Bloc « $cleanTitle » ajouté au site.",
+        )
+    }
+
+    fun removeSiteHighlight(highlightId: String) {
+        val current = _uiState.value.websiteProject
+        val updated = current.copy(
+            highlights = current.highlights.filterNot { it.id == highlightId },
+        )
+        persistWebsiteProject(
+            project = updated,
+            statusMessage = "Bloc retiré du site.",
+        )
+    }
+
+    fun syncWebsiteWithNeoLifeShop() {
+        val state = _uiState.value
+        val shop = state.shopProfile
+        val updated = state.websiteProject.copy(
+            siteName = "Boutique Santé • ${shop.distributorName}".take(120),
+            templateType = SiteTemplateType.NEOLIFE_SHOP,
+            aboutText = shop.shopTagline.ifBlank { state.websiteProject.aboutText }.take(1500),
+            whatsappPhone = shop.whatsappPhone.ifBlank { state.websiteProject.whatsappPhone }.take(32),
+            includeNeoLifeCatalog = true,
+        )
+        persistWebsiteProject(
+            project = updated,
+            statusMessage = "Site synchronisé avec votre Boutique NeoLife (${state.shopProducts.size} produits).",
+        )
+    }
+
+    fun buildCurrentWebsiteHtml(): String {
+        val state = _uiState.value
+        return WebsiteHtmlGenerator.buildWebsiteHtml(
+            project = state.websiteProject,
+            shopProfile = state.shopProfile,
+            shopProducts = state.shopProducts,
+        )
+    }
+
+    fun publishWebsiteLocally(): String? {
+        val controller = embeddedServerController
+        if (controller == null) {
+            _uiState.update {
+                it.copy(siteStatusMessage = "Serveur HTTP local indisponible dans cet environnement.")
+            }
+            return null
+        }
+        val html = buildCurrentWebsiteHtml()
+        val wrote = controller.publishStaticWebsite(html)
+        if (!wrote) {
+            _uiState.update {
+                it.copy(siteStatusMessage = "Impossible d'écrire le fichier du site web.")
+            }
+            return null
+        }
+        val serverReady = controller.isRunning || controller.ensureRunningForUrl("http://127.0.0.1:8787", "")
+        val port = controller.boundPort.takeIf { it > 0 } ?: 8787
+        val url = "http://127.0.0.1:$port/site"
+        _uiState.update {
+            it.copy(
+                siteLivePreviewUrl = url,
+                siteStatusMessage = if (serverReady) {
+                    "Site publié en ligne sur $url"
+                } else {
+                    "Site préparé sur le port $port ($url)"
+                },
+            )
+        }
+        return url
+    }
+
+    fun openPublishedSiteInWebApp() {
+        val url = _uiState.value.siteLivePreviewUrl ?: publishWebsiteLocally() ?: return
+        openWebPortalUrl(url, _uiState.value.websiteProject.siteName)
+    }
+
+    private fun sanitizeWebsiteProject(project: WebsiteProject): WebsiteProject {
+        return project.copy(
+            id = "main_site",
+            siteName = project.siteName.trim().ifBlank { "Mon Site Web" }.take(120),
+            headline = project.headline.trim().ifBlank { project.siteName.trim().ifBlank { "Bienvenue" } }.take(180),
+            subheadline = project.subheadline.trim().take(320),
+            aboutText = project.aboutText.trim().take(1500),
+            ctaLabel = project.ctaLabel.trim().ifBlank { "Me contacter" }.take(60),
+            whatsappPhone = project.whatsappPhone.trim().take(32),
+            contactEmail = project.contactEmail.trim().take(120),
+            cityCountry = project.cityCountry.trim().take(100),
+            highlights = project.highlights.take(12),
+        )
+    }
+
+    private fun persistWebsiteProject(
+        project: WebsiteProject,
+        statusMessage: String,
+    ) {
+        val clean = sanitizeWebsiteProject(project)
+        val highlightsJson = WebsiteSerialization.serializeHighlightsJson(clean.highlights)
+        localSiteStore?.saveSite(clean)
+        _uiState.update {
+            it.copy(
+                websiteProject = clean,
+                siteStatusMessage = statusMessage,
+            )
+        }
+        launchCloudWrite { repo, uid -> repo.upsertSiteProject(uid, clean, highlightsJson) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Protéger Mon Téléphone (Anti-Vol OMISSI)
+    // -------------------------------------------------------------------------
+
+    private fun buildLocalProtectedFallback(
+        config: com.example.antitheft.LocalAntiTheftConfig,
+    ): List<com.example.antitheft.ProtectedDevice> {
+        val hasCoords = config.lastLatitude != null && config.lastLongitude != null
+        if (!hasCoords && !config.protectionEnabled) return emptyList()
+        return listOf(
+            com.example.antitheft.ProtectedDevice(
+                id = config.deviceId,
+                deviceName = config.deviceName,
+                modelLabel = defaultPhysicalModelName,
+                protectionEnabled = config.protectionEnabled,
+                lostMode = config.lostMode,
+                lostMessage = config.lostMessage,
+                emergencyPhone = config.emergencyPhone,
+                ringAlarm = false,
+                latitude = config.lastLatitude ?: 0.0,
+                longitude = config.lastLongitude ?: 0.0,
+                accuracyMeters = config.lastAccuracyMeters,
+                batteryLevel = _uiState.value.batteryLevel,
+                charging = _uiState.value.isCharging,
+                networkType = locationProvider?.currentNetworkType() ?: "Wi-Fi",
+                lastSeenLabel = config.lastSeenLabel,
+                lastSeenEpochMs = config.lastSeenEpochMs,
+                isCurrentDevice = true,
+            ),
+        )
+    }
+
+    private fun observePingsForDevice(
+        repo: OmissiCloudSync,
+        uid: String,
+        deviceId: String,
+    ) {
+        pingsObserverJob?.cancel()
+        if (deviceId.isBlank()) return
+        pingsObserverJob = repo.observeDevicePings(uid, deviceId)
+            .onEach { docs ->
+                val mapped = docs.map { doc ->
+                    val epochMs = doc.createdAt?.toDate()?.time ?: 0L
+                    com.example.antitheft.DeviceLocationPing(
+                        id = doc.id,
+                        latitude = doc.latitude,
+                        longitude = doc.longitude,
+                        accuracyMeters = doc.accuracyMeters.toFloat(),
+                        batteryLevel = doc.batteryLevel,
+                        charging = doc.charging,
+                        networkType = doc.networkType.ifBlank { "Inconnu" },
+                        source = doc.source.ifBlank { "GPS" },
+                        recordedLabel = doc.recordedLabel.ifBlank { "Position GPS" },
+                        recordedEpochMs = epochMs,
+                    )
+                }.sortedByDescending { it.recordedEpochMs }
+                if (deviceId == currentAntiTheftConfig.deviceId && mapped.isNotEmpty()) {
+                    localAntiTheftPings = mapped
+                    localAntiTheftStore?.saveLocalPings(mapped)
+                }
+                _uiState.update { state ->
+                    if (state.selectedTrackedDeviceId == deviceId) {
+                        state.copy(
+                            selectedDevicePings = if (mapped.isNotEmpty() || deviceId != currentAntiTheftConfig.deviceId) {
+                                mapped
+                            } else {
+                                localAntiTheftPings
+                            },
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+            .catch { error -> handleCloudFlowError(error) }
+            .launchIn(viewModelScope)
+    }
+
+    private fun startAntiTheftHeartbeatLoop() {
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                val state = _uiState.value
+                if (state.currentAntiTheftProtectionEnabled &&
+                    locationProvider?.hasLocationPermission() == true &&
+                    locationProvider.isLocationEnabled()
+                ) {
+                    captureAndSyncLocationInternal(
+                        enableProtection = true,
+                        recordHistoryPing = false,
+                        silent = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshAntiTheftPermissions() {
+        val hasPerm = locationProvider?.hasLocationPermission() ?: false
+        val enabled = locationProvider?.isLocationEnabled() ?: false
+        _uiState.update {
+            it.copy(
+                hasAntiTheftLocationPermission = hasPerm,
+                isAntiTheftLocationEnabled = enabled,
+            )
+        }
+    }
+
+    fun openAntiTheftLocationSettings() {
+        locationProvider?.openLocationSettings()
+    }
+
+    fun dismissAntiTheftStatus() {
+        _uiState.update { it.copy(antiTheftStatusMessage = null) }
+    }
+
+    fun selectTrackedDevice(deviceId: String) {
+        val currentId = currentAntiTheftConfig.deviceId
+        _uiState.update { state ->
+            state.copy(
+                selectedTrackedDeviceId = deviceId,
+                selectedDevicePings = if (deviceId == currentId) localAntiTheftPings else emptyList(),
+            )
+        }
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (repo != null && uid != null) {
+            observePingsForDevice(repo, uid, deviceId)
+        }
+    }
+
+    fun saveCurrentDeviceAntiTheftConfig(
+        deviceName: String,
+        lostMessage: String,
+        emergencyPhone: String,
+    ) {
+        val cleanName = deviceName.trim().ifBlank { defaultPhysicalModelName }.take(80)
+        val cleanMessage = lostMessage.trim().ifBlank {
+            com.example.antitheft.LocalAntiTheftConfig.DEFAULT_LOST_MESSAGE
+        }.take(240)
+        val cleanPhone = emergencyPhone.trim().take(32)
+        currentAntiTheftConfig = currentAntiTheftConfig.copy(
+            deviceName = cleanName,
+            lostMessage = cleanMessage,
+            emergencyPhone = cleanPhone,
+        )
+        localAntiTheftStore?.saveConfig(currentAntiTheftConfig)
+        _uiState.update { state ->
+            val updatedDevices = state.protectedDevices.map { dev ->
+                if (dev.id == currentAntiTheftConfig.deviceId) {
+                    dev.copy(
+                        deviceName = cleanName,
+                        lostMessage = cleanMessage,
+                        emergencyPhone = cleanPhone,
+                    )
+                } else {
+                    dev
+                }
+            }
+            state.copy(
+                currentAntiTheftDeviceName = cleanName,
+                currentAntiTheftLostMessage = cleanMessage,
+                currentAntiTheftEmergencyPhone = cleanPhone,
+                protectedDevices = updatedDevices,
+                antiTheftStatusMessage = "Paramètres de protection enregistrés.",
+            )
+        }
+        if (cloudProtectedDevices.any { it.id == currentAntiTheftConfig.deviceId }) {
+            launchCloudWrite { repo, uid ->
+                repo.updateProtectedDeviceFlags(
+                    userId = uid,
+                    deviceId = currentAntiTheftConfig.deviceId,
+                    fields = mapOf(
+                        "deviceName" to cleanName,
+                        "lostMessage" to cleanMessage,
+                        "emergencyPhone" to cleanPhone,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun toggleCurrentDeviceProtection(enabled: Boolean) {
+        if (enabled) {
+            registerOrRefreshAntiTheftGps(enableProtection = true)
+            return
+        }
+        currentAntiTheftConfig = currentAntiTheftConfig.copy(protectionEnabled = false)
+        localAntiTheftStore?.saveConfig(currentAntiTheftConfig)
+        _uiState.update { state ->
+            state.copy(
+                currentAntiTheftProtectionEnabled = false,
+                protectedDevices = state.protectedDevices.map {
+                    if (it.id == currentAntiTheftConfig.deviceId) it.copy(protectionEnabled = false) else it
+                },
+                antiTheftStatusMessage = "Protection GPS mise en pause sur cet appareil.",
+            )
+        }
+        if (cloudProtectedDevices.any { it.id == currentAntiTheftConfig.deviceId }) {
+            launchCloudWrite { repo, uid ->
+                repo.updateProtectedDeviceFlags(
+                    userId = uid,
+                    deviceId = currentAntiTheftConfig.deviceId,
+                    fields = mapOf("protectionEnabled" to false),
+                )
+            }
+        }
+    }
+
+    fun registerOrRefreshAntiTheftGps(enableProtection: Boolean = true) {
+        viewModelScope.launch {
+            captureAndSyncLocationInternal(
+                enableProtection = enableProtection,
+                recordHistoryPing = true,
+                silent = false,
+            )
+        }
+    }
+
+    private suspend fun captureAndSyncLocationInternal(
+        enableProtection: Boolean,
+        recordHistoryPing: Boolean,
+        silent: Boolean,
+    ) {
+        val provider = locationProvider
+        if (provider == null) {
+            if (!silent) {
+                _uiState.update {
+                    it.copy(antiTheftStatusMessage = "Service GPS indisponible dans cet environnement.")
+                }
+            }
+            return
+        }
+        refreshAntiTheftPermissions()
+        if (!provider.hasLocationPermission()) {
+            if (!silent) {
+                _uiState.update {
+                    it.copy(antiTheftStatusMessage = "Accordez d'abord la permission de localisation.")
+                }
+            }
+            return
+        }
+        if (!provider.isLocationEnabled()) {
+            if (!silent) {
+                _uiState.update {
+                    it.copy(antiTheftStatusMessage = "Activez la localisation (GPS) sur le téléphone puis réessayez.")
+                }
+            }
+            return
+        }
+
+        if (!silent) {
+            _uiState.update {
+                it.copy(
+                    isAntiTheftCapturingLocation = true,
+                    antiTheftStatusMessage = null,
+                )
+            }
+        }
+
+        val fixResult = withContext(ioDispatcher) { provider.captureCurrentLocation() }
+        val fix = fixResult.getOrNull()
+        if (fix == null) {
+            val errMsg = fixResult.exceptionOrNull()?.localizedMessage
+                ?: "Impossible de capter une position GPS pour le moment."
+            _uiState.update {
+                it.copy(
+                    isAntiTheftCapturingLocation = false,
+                    antiTheftStatusMessage = if (silent) it.antiTheftStatusMessage else errMsg,
+                )
+            }
+            return
+        }
+
+        val telemetry = withContext(ioDispatcher) { hardwareBridge?.readPhysicalTelemetry() }
+        val battery = (telemetry?.batteryLevel ?: _uiState.value.batteryLevel).coerceIn(0, 100)
+        val charging = telemetry?.isCharging ?: _uiState.value.isCharging
+        val network = provider.currentNetworkType()
+        val nowMs = System.currentTimeMillis()
+        val timeFmt = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE)
+        val seenLabel = "Aujourd'hui ${timeFmt.format(Date(nowMs))}"
+
+        currentAntiTheftConfig = currentAntiTheftConfig.copy(
+            protectionEnabled = enableProtection || currentAntiTheftConfig.protectionEnabled,
+            lastLatitude = fix.latitude,
+            lastLongitude = fix.longitude,
+            lastAccuracyMeters = fix.accuracyMeters,
+            lastSeenLabel = seenLabel,
+            lastSeenEpochMs = nowMs,
+        )
+        localAntiTheftStore?.saveConfig(currentAntiTheftConfig)
+
+        val currentRemote = cloudProtectedDevices.firstOrNull { it.id == currentAntiTheftConfig.deviceId }
+        val deviceEntry = com.example.antitheft.ProtectedDevice(
+            id = currentAntiTheftConfig.deviceId,
+            deviceName = currentAntiTheftConfig.deviceName,
+            modelLabel = defaultPhysicalModelName,
+            protectionEnabled = currentAntiTheftConfig.protectionEnabled,
+            lostMode = currentRemote?.lostMode ?: currentAntiTheftConfig.lostMode,
+            lostMessage = currentAntiTheftConfig.lostMessage,
+            emergencyPhone = currentAntiTheftConfig.emergencyPhone,
+            ringAlarm = currentRemote?.ringAlarm ?: _uiState.value.isLocalAntiTheftAlarmActive,
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            accuracyMeters = fix.accuracyMeters,
+            batteryLevel = battery,
+            charging = charging,
+            networkType = network,
+            lastSeenLabel = seenLabel,
+            lastSeenEpochMs = nowMs,
+            isCurrentDevice = true,
+        )
+
+        val newPing = com.example.antitheft.DeviceLocationPing(
+            id = "ping_$nowMs",
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            accuracyMeters = fix.accuracyMeters,
+            batteryLevel = battery,
+            charging = charging,
+            networkType = network,
+            source = fix.source,
+            recordedLabel = seenLabel,
+            recordedEpochMs = nowMs,
+        )
+        if (recordHistoryPing || localAntiTheftPings.isEmpty()) {
+            localAntiTheftPings = (listOf(newPing) + localAntiTheftPings).take(40)
+            localAntiTheftStore?.saveLocalPings(localAntiTheftPings)
+        }
+
+        _uiState.update { state ->
+            val others = state.protectedDevices.filterNot { it.id == deviceEntry.id }
+            val mergedDevices = listOf(deviceEntry) + others
+            state.copy(
+                isAntiTheftCapturingLocation = false,
+                currentAntiTheftProtectionEnabled = deviceEntry.protectionEnabled,
+                protectedDevices = mergedDevices,
+                selectedTrackedDeviceId = state.selectedTrackedDeviceId ?: deviceEntry.id,
+                selectedDevicePings = if (state.selectedTrackedDeviceId == null || state.selectedTrackedDeviceId == deviceEntry.id) {
+                    localAntiTheftPings
+                } else {
+                    state.selectedDevicePings
+                },
+                antiTheftStatusMessage = if (silent) {
+                    state.antiTheftStatusMessage
+                } else {
+                    "Position enregistrée (${fix.source}, ±${fix.accuracyMeters.toInt()} m)."
+                },
+            )
+        }
+
+        val repo = cloudRepository
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (repo != null && uid != null) {
+            launchCloudWrite { r, u -> r.upsertProtectedDevice(u, deviceEntry) }
+            if (recordHistoryPing || localAntiTheftPings.size == 1) {
+                launchCloudWrite { r, u -> r.recordDevicePing(u, deviceEntry.id, newPing) }
+            }
+        }
+    }
+
+    fun setRemoteLostMode(
+        deviceId: String,
+        enabled: Boolean,
+        customMessage: String? = null,
+    ) {
+        val cleanMsg = customMessage?.trim()?.take(240)
+        if (deviceId == currentAntiTheftConfig.deviceId) {
+            currentAntiTheftConfig = currentAntiTheftConfig.copy(
+                lostMode = enabled,
+                lostMessage = cleanMsg?.ifBlank { null } ?: currentAntiTheftConfig.lostMessage,
+            )
+            localAntiTheftStore?.saveConfig(currentAntiTheftConfig)
+        }
+        _uiState.update { state ->
+            state.copy(
+                isLocalLostModeActive = if (deviceId == currentAntiTheftConfig.deviceId) enabled else state.isLocalLostModeActive,
+                currentAntiTheftLostMode = if (deviceId == currentAntiTheftConfig.deviceId) enabled else state.currentAntiTheftLostMode,
+                currentAntiTheftLostMessage = if (deviceId == currentAntiTheftConfig.deviceId && !cleanMsg.isNullOrBlank()) {
+                    cleanMsg
+                } else {
+                    state.currentAntiTheftLostMessage
+                },
+                protectedDevices = state.protectedDevices.map { dev ->
+                    if (dev.id == deviceId) {
+                        dev.copy(
+                            lostMode = enabled,
+                            lostMessage = cleanMsg?.ifBlank { null } ?: dev.lostMessage,
+                        )
+                    } else {
+                        dev
+                    }
+                },
+                antiTheftStatusMessage = if (enabled) {
+                    "Mode Perdu activé à distance."
+                } else {
+                    "Mode Perdu désactivé."
+                },
+            )
+        }
+        val fields = buildMap<String, Any> {
+            put("lostMode", enabled)
+            if (!cleanMsg.isNullOrBlank()) put("lostMessage", cleanMsg)
+        }
+        launchCloudWrite { repo, uid -> repo.updateProtectedDeviceFlags(uid, deviceId, fields) }
+    }
+
+    fun setRemoteRingAlarm(deviceId: String, enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                isLocalAntiTheftAlarmActive = if (deviceId == currentAntiTheftConfig.deviceId) enabled else state.isLocalAntiTheftAlarmActive,
+                protectedDevices = state.protectedDevices.map { dev ->
+                    if (dev.id == deviceId) dev.copy(ringAlarm = enabled) else dev
+                },
+                antiTheftStatusMessage = if (enabled) {
+                    "Signal d'alarme envoyé vers l'appareil."
+                } else {
+                    "Alarme arrêtée."
+                },
+            )
+        }
+        launchCloudWrite { repo, uid ->
+            repo.updateProtectedDeviceFlags(
+                userId = uid,
+                deviceId = deviceId,
+                fields = mapOf("ringAlarm" to enabled),
+            )
+        }
+    }
+
+    fun stopLocalAntiTheftAlarm() {
+        setRemoteRingAlarm(currentAntiTheftConfig.deviceId, enabled = false)
+    }
+
+    fun unlockLocalLostMode() {
+        val currentId = currentAntiTheftConfig.deviceId
+        currentAntiTheftConfig = currentAntiTheftConfig.copy(lostMode = false)
+        localAntiTheftStore?.saveConfig(currentAntiTheftConfig)
+        _uiState.update { state ->
+            state.copy(
+                isLocalLostModeActive = false,
+                isLocalAntiTheftAlarmActive = false,
+                currentAntiTheftLostMode = false,
+                protectedDevices = state.protectedDevices.map {
+                    if (it.id == currentId) it.copy(lostMode = false, ringAlarm = false) else it
+                },
+                antiTheftStatusMessage = "Téléphone déverrouillé par le propriétaire.",
+            )
+        }
+        launchCloudWrite { repo, uid ->
+            repo.updateProtectedDeviceFlags(
+                userId = uid,
+                deviceId = currentId,
+                fields = mapOf("lostMode" to false, "ringAlarm" to false),
+            )
+        }
+    }
+
+    fun deleteProtectedDevice(deviceId: String) {
+        if (deviceId == currentAntiTheftConfig.deviceId) {
+            currentAntiTheftConfig = currentAntiTheftConfig.copy(
+                protectionEnabled = false,
+                lostMode = false,
+            )
+            localAntiTheftStore?.saveConfig(currentAntiTheftConfig)
+        }
+        _uiState.update { state ->
+            val remaining = state.protectedDevices.filterNot { it.id == deviceId }
+            val nextSelected = if (state.selectedTrackedDeviceId == deviceId) {
+                remaining.firstOrNull()?.id
+            } else {
+                state.selectedTrackedDeviceId
+            }
+            state.copy(
+                protectedDevices = remaining,
+                selectedTrackedDeviceId = nextSelected,
+                selectedDevicePings = if (state.selectedTrackedDeviceId == deviceId) emptyList() else state.selectedDevicePings,
+                currentAntiTheftProtectionEnabled = if (deviceId == currentAntiTheftConfig.deviceId) false else state.currentAntiTheftProtectionEnabled,
+                antiTheftStatusMessage = "Appareil retiré de la protection.",
+            )
+        }
+        launchCloudWrite { repo, uid -> repo.deleteProtectedDevice(uid, deviceId) }
+    }
+
+    fun openTrackedDeviceInMaps(device: com.example.antitheft.ProtectedDevice) {
+        val opened = locationProvider?.openInExternalMaps(device.latitude, device.longitude, device.deviceName) ?: false
+        if (!opened) {
+            _uiState.update { it.copy(antiTheftStatusMessage = "Aucune application de carte installée.") }
+        }
+    }
+
+    fun shareTrackedDeviceLocation(device: com.example.antitheft.ProtectedDevice) {
+        val latStr = String.format(Locale.US, "%.6f", device.latitude)
+        val lngStr = String.format(Locale.US, "%.6f", device.longitude)
+        val msg = buildString {
+            appendLine("OMISSI Anti-Vol — Position de « ${device.deviceName} »")
+            appendLine("GPS : $latStr, $lngStr (±${device.accuracyMeters.toInt()} m)")
+            appendLine("Batterie : ${device.batteryLevel}% • Réseau : ${device.networkType}")
+            appendLine("Dernière position : ${device.lastSeenLabel}")
+            append("Carte Google Maps : https://maps.google.com/?q=$latStr,$lngStr")
+        }
+        locationProvider?.shareLocationText(msg)
+    }
+
+    fun dialEmergencyContact(phone: String) {
+        val ok = locationProvider?.dialEmergencyNumber(phone) ?: false
+        if (!ok) {
+            _uiState.update { it.copy(antiTheftStatusMessage = "Numéro d'urgence vide ou invalide.") }
+        }
     }
 }

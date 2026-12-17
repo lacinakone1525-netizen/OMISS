@@ -169,6 +169,58 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidSiteProject(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 100 &&
+             data.templateType is string && data.templateType in ['NEOLIFE_SHOP', 'BUSINESS', 'PORTFOLIO', 'LINK_BIO'] &&
+             data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 140 &&
+             data.subheadline is string && data.subheadline.size() <= 400 &&
+             data.aboutText is string && data.aboutText.size() <= 1200 &&
+             data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 60 &&
+             data.whatsappPhone is string && data.whatsappPhone.size() <= 32 &&
+             data.contactEmail is string && data.contactEmail.size() <= 100 &&
+             data.cityCountry is string && data.cityCountry.size() <= 80 &&
+             data.themePreset is string && data.themePreset in ['EMERALD', 'MIDNIGHT_GOLD', 'ROYAL_BLUE', 'TERRACOTTA'] &&
+             data.highlightsJson is string && data.highlightsJson.size() <= 4000 &&
+             data.includeNeoLifeCatalog is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProtectedDevice(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 100 &&
+             data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 100 &&
+             data.androidVersion is string && data.androidVersion.size() >= 1 && data.androidVersion.size() <= 40 &&
+             data.protectionEnabled is bool &&
+             data.lostMode is bool &&
+             data.ringAlarm is bool &&
+             data.lostMessage is string && data.lostMessage.size() <= 240 &&
+             data.emergencyPhone is string && data.emergencyPhone.size() <= 32 &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             data.accuracyMeters is number && data.accuracyMeters >= 0.0 && data.accuracyMeters <= 100000.0 &&
+             data.providerLabel is string && data.providerLabel.size() >= 1 && data.providerLabel.size() <= 60 &&
+             data.batteryLevel is int && data.batteryLevel >= 0 && data.batteryLevel <= 100 &&
+             data.charging is bool &&
+             data.networkLabel is string && data.networkLabel.size() >= 1 && data.networkLabel.size() <= 80 &&
+             data.lastSeenLabel is string && data.lastSeenLabel.size() >= 1 && data.lastSeenLabel.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDevicePing(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             data.accuracyMeters is number && data.accuracyMeters >= 0.0 && data.accuracyMeters <= 100000.0 &&
+             data.providerLabel is string && data.providerLabel.size() >= 1 && data.providerLabel.size() <= 60 &&
+             data.batteryLevel is int && data.batteryLevel >= 0 && data.batteryLevel <= 100 &&
+             data.networkLabel is string && data.networkLabel.size() >= 1 && data.networkLabel.size() <= 80 &&
+             data.recordedLabel is string && data.recordedLabel.size() >= 1 && data.recordedLabel.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get, list: if isOwner(userId);
 
@@ -375,6 +427,84 @@ service cloud.firestore {
                            'status', 'deliveryAddress', 'updatedAt'
                          ]);
         allow delete: if isOwner(userId) && isValidId(orderId);
+      }
+
+      match /siteProjects/{siteId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(siteId);
+        allow create: if isOwner(userId) && isValidId(siteId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'siteName', 'templateType', 'headline', 'subheadline',
+                           'aboutText', 'ctaLabel', 'whatsappPhone', 'contactEmail', 'cityCountry',
+                           'themePreset', 'highlightsJson', 'includeNeoLifeCatalog', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'siteName', 'templateType', 'headline', 'subheadline',
+                           'aboutText', 'ctaLabel', 'whatsappPhone', 'contactEmail', 'cityCountry',
+                           'themePreset', 'highlightsJson', 'includeNeoLifeCatalog', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSiteProject(incoming());
+        allow update: if isOwner(userId) && isValidId(siteId) &&
+                         isValidSiteProject(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'siteName', 'templateType', 'headline', 'subheadline',
+                           'aboutText', 'ctaLabel', 'whatsappPhone', 'contactEmail', 'cityCountry',
+                           'themePreset', 'highlightsJson', 'includeNeoLifeCatalog', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(siteId);
+      }
+
+      match /protectedDevices/{deviceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow create: if isOwner(userId) && isValidId(deviceId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'deviceLabel', 'deviceModel', 'androidVersion',
+                           'protectionEnabled', 'lostMode', 'ringAlarm', 'lostMessage', 'emergencyPhone',
+                           'latitude', 'longitude', 'accuracyMeters', 'providerLabel',
+                           'batteryLevel', 'charging', 'networkLabel', 'lastSeenLabel',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'deviceLabel', 'deviceModel', 'androidVersion',
+                           'protectionEnabled', 'lostMode', 'ringAlarm', 'lostMessage', 'emergencyPhone',
+                           'latitude', 'longitude', 'accuracyMeters', 'providerLabel',
+                           'batteryLevel', 'charging', 'networkLabel', 'lastSeenLabel',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidProtectedDevice(incoming());
+        allow update: if isOwner(userId) && isValidId(deviceId) &&
+                         isValidProtectedDevice(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deviceLabel', 'deviceModel', 'androidVersion',
+                           'protectionEnabled', 'lostMode', 'ringAlarm', 'lostMessage', 'emergencyPhone',
+                           'latitude', 'longitude', 'accuracyMeters', 'providerLabel',
+                           'batteryLevel', 'charging', 'networkLabel', 'lastSeenLabel',
+                           'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+
+        match /pings/{pingId} {
+          allow list: if isOwner(userId) && isValidId(deviceId);
+          allow get: if isOwner(userId) && isValidId(deviceId) && isValidId(pingId);
+          allow create: if isOwner(userId) && isValidId(deviceId) && isValidId(pingId) &&
+                           incoming().keys().hasAll([
+                             'userId', 'latitude', 'longitude', 'accuracyMeters',
+                             'providerLabel', 'batteryLevel', 'networkLabel', 'recordedLabel', 'createdAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'latitude', 'longitude', 'accuracyMeters',
+                             'providerLabel', 'batteryLevel', 'networkLabel', 'recordedLabel', 'createdAt'
+                           ]) &&
+                           isValidDevicePing(incoming()) &&
+                           exists(/databases/$(database)/documents/users/$(userId)/protectedDevices/$(deviceId));
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(deviceId) && isValidId(pingId);
+        }
       }
     }
 

@@ -6,23 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,44 +42,29 @@ internal fun ShopProductEditorDialog(
         id: String?,
         name: String,
         category: String,
-        description: String,
-        priceAmount: Long,
-        unitLabel: String,
-        stockCount: Int,
+        desc: String,
+        price: Long,
+        unit: String,
+        stock: Int,
         inStock: Boolean,
     ) -> Unit,
-    onDelete: ((String) -> Unit)? = null,
+    onDelete: (String) -> Unit,
 ) {
-    val editableCategories = remember {
-        ShopCategory.entries.filter { it != ShopCategory.ALL }.map { it.label }
-    }
-    var name by remember(initialProduct) { mutableStateOf(initialProduct?.name.orEmpty()) }
+    val categories = remember { ShopCategory.entries.filter { it != ShopCategory.ALL }.map { it.label } }
+    var name by remember(initialProduct) { mutableStateOf(initialProduct?.name ?: "") }
     var category by remember(initialProduct) {
-        mutableStateOf(initialProduct?.category ?: editableCategories.first())
+        mutableStateOf(initialProduct?.category?.takeIf { it in categories } ?: categories.first())
     }
-    var priceText by remember(initialProduct) {
-        mutableStateOf(initialProduct?.priceAmount?.toString() ?: "25000")
-    }
-    var unitLabel by remember(initialProduct) {
-        mutableStateOf(initialProduct?.unitLabel ?: "90 comprimés")
-    }
-    var stockText by remember(initialProduct) {
-        mutableStateOf(initialProduct?.stockCount?.toString() ?: "10")
-    }
-    var description by remember(initialProduct) {
-        mutableStateOf(initialProduct?.description.orEmpty())
-    }
-    var inStock by remember(initialProduct) {
-        mutableStateOf(initialProduct?.inStock ?: true)
-    }
+    var description by remember(initialProduct) { mutableStateOf(initialProduct?.description ?: "") }
+    var priceText by remember(initialProduct) { mutableStateOf(initialProduct?.priceAmount?.toString() ?: "") }
+    var unitLabel by remember(initialProduct) { mutableStateOf(initialProduct?.unitLabel ?: "90 gélules") }
+    var stockText by remember(initialProduct) { mutableStateOf((initialProduct?.stockCount ?: 10).toString()) }
+    var inStock by remember(initialProduct) { mutableStateOf(initialProduct?.inStock ?: true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                text = if (initialProduct == null) "Ajouter un complément" else "Modifier le produit",
-                style = MaterialTheme.typography.titleLarge,
-            )
+            Text(if (initialProduct == null) "Nouveau produit NeoLife" else "Modifier ${initialProduct.name}")
         },
         text = {
             Column(
@@ -100,18 +76,9 @@ internal fun ShopProductEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nom du complément *") },
-                    placeholder = { Text("Ex : Tre-en-en, Formula IV Plus") },
+                    label = { Text("Nom du produit *") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("shop_product_name_input"),
-                )
-
-                Text(
-                    text = "Catégorie",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
                     modifier = Modifier
@@ -119,7 +86,7 @@ internal fun ShopProductEditorDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    editableCategories.forEach { cat ->
+                    categories.forEach { cat ->
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
@@ -128,86 +95,44 @@ internal fun ShopProductEditorDialog(
                         )
                     }
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { input -> priceText = input.filter(Char::isDigit).take(8) },
-                        label = { Text("Prix ($currency)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("shop_product_price_input"),
-                    )
-                    OutlinedTextField(
-                        value = stockText,
-                        onValueChange = { input -> stockText = input.filter(Char::isDigit).take(5) },
-                        label = { Text("Stock") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(0.75f)
-                            .testTag("shop_product_stock_input"),
-                    )
-                }
-
-                OutlinedTextField(
-                    value = unitLabel,
-                    onValueChange = { unitLabel = it },
-                    label = { Text("Format / Contenance") },
-                    placeholder = { Text("Ex : 90 gélules, 1 Litre") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Description bien-être") },
+                    label = { Text("Description") },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
-
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { priceText = it.filter(Char::isDigit) },
+                    label = { Text("Prix ($currency) *") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = unitLabel,
+                    onValueChange = { unitLabel = it },
+                    label = { Text("Format / Contenance") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = stockText,
+                    onValueChange = { stockText = it.filter(Char::isDigit) },
+                    label = { Text("Quantité en stock") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Afficher comme disponible",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Switch(
-                        checked = inStock,
-                        onCheckedChange = { inStock = it },
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    )
-                }
-
-                if (initialProduct != null && onDelete != null) {
-                    OutlinedButton(
-                        onClick = { onDelete(initialProduct.id) },
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("shop_product_delete_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Supprimer ce produit")
-                    }
+                    Text("Disponible à la vente", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = inStock, onCheckedChange = { inStock = it })
                 }
             }
         },
@@ -216,31 +141,24 @@ internal fun ShopProductEditorDialog(
                 onClick = {
                     val price = priceText.toLongOrNull() ?: 0L
                     val stock = stockText.toIntOrNull() ?: 0
-                    onSave(
-                        initialProduct?.id,
-                        name,
-                        category,
-                        description,
-                        price,
-                        unitLabel,
-                        stock,
-                        inStock,
-                    )
+                    onSave(initialProduct?.id, name, category, description, price, unitLabel, stock, inStock)
                 },
                 enabled = name.trim().isNotEmpty(),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("shop_product_save_button"),
+                modifier = Modifier.testTag("shop_dialog_save_product"),
             ) {
                 Text("Enregistrer")
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
-                Text("Annuler")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (initialProduct != null) {
+                    TextButton(onClick = { onDelete(initialProduct.id) }) {
+                        Text("Supprimer", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Annuler")
+                }
             }
         },
     )
@@ -272,45 +190,31 @@ internal fun DistributorProfileDialog(
                 OutlinedTextField(
                     value = distributorName,
                     onValueChange = { distributorName = it },
-                    label = { Text("Votre nom / enseigne *") },
+                    label = { Text("Nom du distributeur") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("shop_profile_name_input"),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = distributorId,
                     onValueChange = { distributorId = it },
-                    label = { Text("ID Distributeur NeoLife (optionnel)") },
-                    placeholder = { Text("Ex : NL-CI-88412") },
+                    label = { Text("ID Distributeur NeoLife") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = whatsappPhone,
                     onValueChange = { whatsappPhone = it },
-                    label = { Text("WhatsApp avec indicatif") },
-                    placeholder = { Text("Ex : +2250700000000") },
+                    label = { Text("Téléphone WhatsApp (+225...)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("shop_profile_whatsapp_input"),
-                )
-                Text(
-                    text = "Devise affichée",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ShopCurrency.entries.forEach { item ->
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShopCurrency.entries.forEach { curr ->
                         FilterChip(
-                            selected = currency == item.code,
-                            onClick = { currency = item.code },
-                            label = { Text(item.code) },
+                            selected = currency == curr.code,
+                            onClick = { currency = curr.code },
+                            label = { Text(curr.code) },
                             modifier = Modifier.minimumInteractiveComponentSize(),
                         )
                     }
@@ -318,7 +222,7 @@ internal fun DistributorProfileDialog(
                 OutlinedTextField(
                     value = tagline,
                     onValueChange = { tagline = it },
-                    label = { Text("Slogan de votre boutique") },
+                    label = { Text("Slogan boutique") },
                     minLines = 2,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
@@ -326,8 +230,7 @@ internal fun DistributorProfileDialog(
                 OutlinedTextField(
                     value = portalUrl,
                     onValueChange = { portalUrl = it },
-                    label = { Text("Lien boutique officielle NeoLife") },
-                    placeholder = { Text("https://shopneolife.com") },
+                    label = { Text("Portail officiel") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -347,19 +250,12 @@ internal fun DistributorProfileDialog(
                         ),
                     )
                 },
-                enabled = distributorName.trim().isNotEmpty(),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("shop_profile_save_button"),
             ) {
                 Text("Enregistrer")
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
+            TextButton(onClick = onDismiss) {
                 Text("Annuler")
             }
         },
@@ -376,80 +272,39 @@ internal fun OrderSubmittedDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp),
-            )
-        },
-        title = {
-            Text(
-                text = "Commande enregistrée",
-                fontWeight = FontWeight.Bold,
-            )
-        },
+        title = { Text("Commande enregistrée !") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Client : ${order.customerName} (${order.customerPhone})",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "${order.customerName} • ${formatShopPrice(order.totalAmount, order.currency)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = order.itemsSummary,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    text = "Total : ${formatShopPrice(order.totalAmount, order.currency)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(Modifier.size(4.dp))
                 if (hasWhatsAppPhone) {
                     Button(
                         onClick = onSendWhatsApp,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("shop_order_whatsapp_button"),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
                         Text("Envoyer sur WhatsApp")
                     }
                 }
                 OutlinedButton(
                     onClick = onShareOrder,
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("shop_order_share_button"),
+                        .padding(top = 2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
                     Text("Partager le récapitulatif")
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
+            TextButton(onClick = onDismiss) {
                 Text("Fermer")
             }
         },

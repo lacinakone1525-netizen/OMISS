@@ -282,6 +282,92 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "customerName", "customerPhone", "deliveryAddress", "itemsSummary", "totalAmount", "currency", "status", "dateLabel", "createdAt", "updatedAt"]
+    },
+    "OmissiSiteProject": {
+      "title": "OmissiSiteProject",
+      "description": "User-authored responsive website configuration and published content sections.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "siteName": { "type": "string" },
+        "templateType": {
+          "type": "string",
+          "enum": ["NEOLIFE_SHOP", "BUSINESS", "PORTFOLIO", "LINK_BIO"]
+        },
+        "headline": { "type": "string" },
+        "subheadline": { "type": "string" },
+        "aboutText": { "type": "string" },
+        "ctaLabel": { "type": "string" },
+        "whatsappPhone": { "type": "string" },
+        "contactEmail": { "type": "string" },
+        "cityCountry": { "type": "string" },
+        "themePreset": {
+          "type": "string",
+          "enum": ["EMERALD", "MIDNIGHT_GOLD", "ROYAL_BLUE", "TERRACOTTA"]
+        },
+        "highlightsJson": { "type": "string" },
+        "includeNeoLifeCatalog": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "siteName", "templateType", "headline", "subheadline",
+        "aboutText", "ctaLabel", "whatsappPhone", "contactEmail", "cityCountry",
+        "themePreset", "highlightsJson", "includeNeoLifeCatalog", "createdAt", "updatedAt"
+      ]
+    },
+    "OmissiProtectedDevice": {
+      "title": "OmissiProtectedDevice",
+      "description": "User-owned and pre-authorized anti-theft device registration with latest GPS fix, battery state, and remote Lost Mode / alarm flags.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "androidVersion": { "type": "string" },
+        "protectionEnabled": { "type": "boolean" },
+        "lostMode": { "type": "boolean" },
+        "ringAlarm": { "type": "boolean" },
+        "lostMessage": { "type": "string" },
+        "emergencyPhone": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "providerLabel": { "type": "string" },
+        "batteryLevel": { "type": "integer" },
+        "charging": { "type": "boolean" },
+        "networkLabel": { "type": "string" },
+        "lastSeenLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "deviceLabel", "deviceModel", "androidVersion",
+        "protectionEnabled", "lostMode", "ringAlarm", "lostMessage", "emergencyPhone",
+        "latitude", "longitude", "accuracyMeters", "providerLabel",
+        "batteryLevel", "charging", "networkLabel", "lastSeenLabel",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "OmissiDevicePing": {
+      "title": "OmissiDevicePing",
+      "description": "Historical GPS check-in entry recorded for a user-owned protected device.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "providerLabel": { "type": "string" },
+        "batteryLevel": { "type": "integer" },
+        "networkLabel": { "type": "string" },
+        "recordedLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "latitude", "longitude", "accuracyMeters",
+        "providerLabel", "batteryLevel", "networkLabel", "recordedLabel", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -328,6 +414,18 @@
     "/users/{userId}/shopOrders/{orderId}": {
       "schema": { "$ref": "#/entities/OmissiShopOrder" },
       "description": "Customer orders saved in the user's distributor store."
+    },
+    "/users/{userId}/siteProjects/{siteId}": {
+      "schema": { "$ref": "#/entities/OmissiSiteProject" },
+      "description": "User-authored website projects built and exported from OMISSI."
+    },
+    "/users/{userId}/protectedDevices/{deviceId}": {
+      "schema": { "$ref": "#/entities/OmissiProtectedDevice" },
+      "description": "Pre-authorized user-owned devices registered for anti-theft GPS location and remote Lost Mode / alarm."
+    },
+    "/users/{userId}/protectedDevices/{deviceId}/pings/{pingId}": {
+      "schema": { "$ref": "#/entities/OmissiDevicePing" },
+      "description": "Chronological GPS check-in trail for a user-owned protected device."
     },
     "/sharedDrops/{shareCode}": {
       "schema": { "$ref": "#/entities/OmissiSharedDrop" },

@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.antitheft.AntiTheftAlarmEffect
 import com.example.update.AppUpdateStatus
 
 @Composable
@@ -449,6 +450,35 @@ fun PhoneRootScreen(
                     viewModel.openApp(PhoneAppId.PHONE)
                 },
                 onToggleMusicPlay = viewModel::toggleMusicPlay,
+            )
+        }
+
+        AntiTheftAlarmEffect(active = uiState.isLocalAntiTheftAlarmActive)
+
+        if (uiState.isLocalAntiTheftAlarmActive && !uiState.isLocalLostModeActive) {
+            RemoteAntiTheftAlarmBanner(
+                onStopAlarm = viewModel::stopLocalAntiTheftAlarm,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 34.dp),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isLocalLostModeActive,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(200)),
+        ) {
+            LostModeFullScreenOverlay(
+                deviceName = uiState.currentAntiTheftDeviceName,
+                lostMessage = uiState.currentAntiTheftLostMessage,
+                emergencyPhone = uiState.currentAntiTheftEmergencyPhone,
+                isPinConfigured = uiState.isPinConfigured,
+                expectedPin = uiState.vaultPin,
+                isAlarmActive = uiState.isLocalAntiTheftAlarmActive,
+                onCallOwner = viewModel::dialEmergencyContact,
+                onStopAlarm = viewModel::stopLocalAntiTheftAlarm,
+                onUnlockSuccess = viewModel::unlockLocalLostMode,
             )
         }
 

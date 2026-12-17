@@ -1,7 +1,6 @@
 package com.example.shop
 
 import android.content.Context
-import android.net.Uri
 import com.example.ui.phone.DistributorProfile
 import com.example.ui.phone.SampleNeoLifeData
 import com.example.ui.phone.ShopOrder
@@ -199,7 +198,7 @@ object NeoLifeShopWebExporter {
     ): String? {
         val digits = whatsappPhone.filter(Char::isDigit)
         if (digits.length < 6) return null
-        val encoded = Uri.encode(message)
+        val encoded = java.net.URLEncoder.encode(message, "UTF-8").replace("+", "%20")
         return "https://wa.me/$digits?text=$encoded"
     }
 

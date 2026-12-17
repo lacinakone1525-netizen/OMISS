@@ -29,6 +29,8 @@ import com.example.cloud.SharedPreferencesCustomServerStore
 import com.example.cloud.attemptAutoSignIn
 import com.example.cloud.authStateFlow
 import com.example.cloud.signOutUser
+import com.example.antitheft.AndroidAntiTheftLocationProvider
+import com.example.antitheft.SharedPreferencesAntiTheftStore
 import java.io.File
 import com.example.device.AndroidDeviceHardwareBridge
 import com.example.shop.SharedPreferencesShopStore
@@ -37,6 +39,7 @@ import com.example.ui.phone.PhoneViewModel
 import com.example.ui.phone.SharedPreferencesPinStore
 import com.example.ui.phone.SharedPreferencesVirtualAppStore
 import com.example.ui.theme.BasbousaWebTheme
+import com.example.web.SharedPreferencesSiteStore
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -95,6 +98,9 @@ private fun OmissiAppContent() {
                         selfHostedClient = HttpSelfHostedCloudClient(),
                         embeddedServerController = createEmbeddedServer(app, scopeKey = "local"),
                         localShopStore = SharedPreferencesShopStore(app, scopeKey = "local"),
+                        localSiteStore = SharedPreferencesSiteStore(app, scopeKey = "local"),
+                        localAntiTheftStore = SharedPreferencesAntiTheftStore(app, scopeKey = "local"),
+                        locationProvider = AndroidAntiTheftLocationProvider(app),
                     )
                 }
             },
@@ -152,6 +158,9 @@ private fun OmissiAppContent() {
                             selfHostedClient = HttpSelfHostedCloudClient(),
                             embeddedServerController = createEmbeddedServer(app, scopeKey = "user_${user.uid}"),
                             localShopStore = SharedPreferencesShopStore(app, scopeKey = "user_${user.uid}"),
+                            localSiteStore = SharedPreferencesSiteStore(app, scopeKey = "user_${user.uid}"),
+                            localAntiTheftStore = SharedPreferencesAntiTheftStore(app, scopeKey = "user_${user.uid}"),
+                            locationProvider = AndroidAntiTheftLocationProvider(app),
                         )
                     }
                 },

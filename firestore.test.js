@@ -587,3 +587,170 @@ test("NeoLife Shop: owner can manage shopSettings, shopProducts, and shopOrders;
   await assertSucceeds(aliceDoc.collection("shopOrders").doc("ord_1").delete());
 });
 
+test("SiteProjects: owner can create/update/list/delete website projects; invalid enums and cross-user denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+  const siteRef = aliceDb.collection("users").doc(ALICE_UID).collection("siteProjects").doc("main_site");
+
+  const validSite = {
+    userId: ALICE_UID,
+    siteName: "Vitalité & Bien-être CI",
+    templateType: "BUSINESS",
+    headline: "Votre partenaire santé et énergie au quotidien",
+    subheadline: "Conseils personnalisés, compléments naturels et livraison rapide.",
+    aboutText: "Nous accompagnons nos clients vers un meilleur équilibre nutritionnel.",
+    ctaLabel: "Contacter sur WhatsApp",
+    whatsappPhone: "+2250700000001",
+    contactEmail: "contact@omissi.example",
+    cityCountry: "Abidjan, Côte d'Ivoire",
+    themePreset: "EMERALD",
+    highlightsJson: "[]",
+    includeNeoLifeCatalog: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("siteProjects").get());
+
+  await assertSucceeds(siteRef.set(validSite));
+  await assertSucceeds(
+    siteRef.update({
+      themePreset: "MIDNIGHT_GOLD",
+      headline: "Nouveau titre de vitrine",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("siteProjects").get());
+
+  // Invalid themePreset, invalid templateType, ghost field
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("siteProjects").doc("bad_theme").set({
+      ...validSite,
+      themePreset: "NEON_PINK",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("siteProjects").doc("bad_tpl").set({
+      ...validSite,
+      templateType: "CUSTOM_HACK",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("siteProjects").doc("bad_ghost").set({
+      ...validSite,
+      id: "bad_ghost",
+    })
+  );
+
+  // Cross-user isolation
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("siteProjects").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("siteProjects").doc("main_site").delete());
+
+  await assertSucceeds(siteRef.delete());
+});
+
+test("ProtectedDevices & Pings: owner can register, update GPS/lostMode/ringAlarm, record pings with parent gate; invalid bounds & cross-user/unauth denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+  const deviceRef = aliceDb.collection("users").doc(ALICE_UID).collection("protectedDevices").doc("dev_honor_1");
+
+  const validDevice = {
+    userId: ALICE_UID,
+    deviceLabel: "Honor de Lacina",
+    deviceModel: "HONOR CMA-AN00",
+    androidVersion: "Android 11",
+    protectionEnabled: true,
+    lostMode: false,
+    ringAlarm: false,
+    lostMessage: "Téléphone perdu — Merci de contacter ce numéro.",
+    emergencyPhone: "+2250700000001",
+    latitude: 5.3484,
+    longitude: -4.0079,
+    accuracyMeters: 14.5,
+    providerLabel: "GPS Haute Précision",
+    batteryLevel: 84,
+    charging: false,
+    networkLabel: "Réseau mobile 4G",
+    lastSeenLabel: "À l'instant",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const validPing = {
+    userId: ALICE_UID,
+    latitude: 5.3484,
+    longitude: -4.0079,
+    accuracyMeters: 14.5,
+    providerLabel: "GPS Haute Précision",
+    batteryLevel: 84,
+    networkLabel: "Réseau mobile 4G",
+    recordedLabel: "11:30",
+    createdAt: now,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("protectedDevices").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("protectedDevices").doc("dev_honor_1").set(validDevice));
+
+  // Parent gate: ping fails before device exists
+  await assertFails(deviceRef.collection("pings").doc("ping_1").set(validPing));
+
+  // Owner registers device and records GPS ping
+  await assertSucceeds(deviceRef.set(validDevice));
+  await assertSucceeds(deviceRef.collection("pings").doc("ping_1").set(validPing));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("protectedDevices").get());
+  await assertSucceeds(deviceRef.collection("pings").get());
+
+  // Owner triggers Lost Mode and Alarm from another device
+  await assertSucceeds(
+    deviceRef.update({
+      lostMode: true,
+      ringAlarm: true,
+      lostMessage: "Merci d'appeler immédiatement le +2250700000001",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject out-of-range coordinates, invalid battery, immutable createdAt change, and ghost `id` field
+  await assertFails(
+    deviceRef.update({
+      latitude: 120.0,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    deviceRef.update({
+      batteryLevel: 150,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    deviceRef.update({
+      createdAt: new Date(Date.now() - 200),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("protectedDevices").doc("dev_ghost").set({
+      ...validDevice,
+      id: "dev_ghost",
+    })
+  );
+
+  // Cross-user isolation: Bob cannot read, locate, ring, or delete Alice's phone
+  const bobViewAlice = bobDb.collection("users").doc(ALICE_UID).collection("protectedDevices");
+  await assertFails(bobViewAlice.get());
+  await assertFails(bobViewAlice.doc("dev_honor_1").get());
+  await assertFails(bobViewAlice.doc("dev_honor_1").collection("pings").get());
+  await assertFails(bobViewAlice.doc("dev_honor_1").update({ ringAlarm: true, updatedAt: now }));
+  await assertFails(bobViewAlice.doc("dev_honor_1").delete());
+
+  // Owner cleans up ping and device
+  await assertSucceeds(deviceRef.collection("pings").doc("ping_1").delete());
+  await assertSucceeds(deviceRef.delete());
+});
+

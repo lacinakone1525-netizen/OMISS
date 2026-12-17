@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -578,6 +579,48 @@ fun AppIconArtwork(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.Storefront, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
+                }
+            }
+
+            PhoneAppId.SITE_BUILDER -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF4F46E5)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Language, contentDescription = appId.title, tint = Color.White, modifier = Modifier.size(size * 0.54f))
+                }
+            }
+
+            PhoneAppId.ANTI_THEFT -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFF065F46), Color(0xFF0F172A)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val c = Offset(this.size.width / 2f, this.size.height / 2f)
+                        drawCircle(
+                            color = Color(0xFF34D399).copy(alpha = 0.24f),
+                            radius = this.size.minDimension * 0.42f,
+                            center = c,
+                            style = Stroke(width = 1.6.dp.toPx()),
+                        )
+                        drawCircle(
+                            color = Color(0xFF34D399).copy(alpha = 0.42f),
+                            radius = this.size.minDimension * 0.28f,
+                            center = c,
+                            style = Stroke(width = 1.6.dp.toPx()),
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = appId.title,
+                        tint = Color(0xFF34D399),
+                        modifier = Modifier.size(size * 0.48f),
+                    )
                 }
             }
 
